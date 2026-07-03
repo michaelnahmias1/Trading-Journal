@@ -19,22 +19,24 @@ export function barOnOrBefore(bars: DailyBarLike[], date: string): number {
 }
 
 /**
- * Trim a calendar-padded series to the trade's window: `pad` TRADING SESSIONS
- * before the entry bar through `pad` sessions after the exit bar (open trades
- * pass exitDate = null → through the latest bar). Also returns the snapped
- * entry/exit bar indices INTO THE TRIMMED ARRAY for marker placement.
+ * Trim a calendar-padded series to the trade's window: `padBefore` TRADING
+ * SESSIONS before the entry bar through `padAfter` sessions after the exit bar
+ * (open trades pass exitDate = null → through the latest bar). Also returns
+ * the snapped entry/exit bar indices INTO THE TRIMMED ARRAY for marker
+ * placement.
  */
 export function trimToSessions<T extends DailyBarLike>(
   bars: T[],
   entryDate: string,
   exitDate: string | null,
-  pad: number
+  padBefore: number,
+  padAfter: number = padBefore
 ): { window: T[]; entryIdx: number; exitIdx: number | null } {
   if (bars.length === 0) return { window: [], entryIdx: 0, exitIdx: null };
   const entryIdx = barOnOrAfter(bars, entryDate);
   const exitIdx = exitDate != null ? barOnOrBefore(bars, exitDate) : bars.length - 1;
-  const start = Math.max(0, entryIdx - pad);
-  const end = Math.min(bars.length - 1, Math.max(entryIdx, exitIdx) + pad);
+  const start = Math.max(0, entryIdx - padBefore);
+  const end = Math.min(bars.length - 1, Math.max(entryIdx, exitIdx) + padAfter);
   return {
     window: bars.slice(start, end + 1),
     entryIdx: entryIdx - start,

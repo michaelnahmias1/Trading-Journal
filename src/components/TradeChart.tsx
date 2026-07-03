@@ -21,9 +21,10 @@ import type { Trade, TradeClose } from "@/lib/types";
 // (v5 marker API), with thin price lines at the exact average entry/exit
 // levels (the arrow anchors to the bar, the line marks the price).
 //
-// Window: 10 trading SESSIONS before the entry bar through 10 after the exit
-// bar (open trades: through the latest session). We fetch a calendar-padded
-// range from /api/history and trim to sessions here.
+// Window: 60 trading SESSIONS before the entry bar through 10 after the exit
+// bar (open trades: through the latest session) — enough left context to read
+// the setup, a tight tail after the exit. We fetch a calendar-padded range
+// from /api/history and trim to sessions here.
 //
 // Data comes from the server-side /api/history route (Yahoo, keyless) — on
 // failure we show "אין נתונים", never fabricated bars.
@@ -37,9 +38,11 @@ interface Bar {
 }
 
 const HEIGHT = 320; // fixed so loading → chart never shifts the layout
-const SESSIONS_PAD = 10;
-// ~10 trading sessions ≈ 14 calendar days; pad generously for holidays.
-const CALENDAR_PAD_DAYS = 30;
+const SESSIONS_BEFORE = 60;
+const SESSIONS_AFTER = 10;
+// Trading sessions ≈ 0.69/calendar day; pad generously for holidays.
+const CALENDAR_PAD_BEFORE_DAYS = 100; // covers 60 sessions comfortably
+const CALENDAR_PAD_AFTER_DAYS = 30; // covers 10 sessions comfortably
 
 const BUY_COLOR = "#1a7f37"; // dark green — readable on the white surface
 const SELL_COLOR = "#cf222e"; // dark red
@@ -60,8 +63,8 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
   const symbol = trade.symbol.toUpperCase(); // normalized everywhere
   const isClosed = trade.exit_price != null && trade.exit_date != null;
   const today = new Date().toISOString().slice(0, 10);
-  const from = addDays(trade.entry_date, -CALENDAR_PAD_DAYS);
-  const to = isClosed ? addDays(trade.exit_date!, CALENDAR_PAD_DAYS) : today;
+  const from = addDays(trade.entry_date, -CALENDAR_PAD_BEFORE_DAYS);
+  const to = isClosed ? addDays(trade.exit_date!, CALENDAR_PAD_AFTER_DAYS) : today;
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -107,7 +110,8 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
       bars,
       trade.entry_date,
       isClosed ? trade.exit_date : null,
-      SESSIONS_PAD
+      SESSIONS_BEFORE,
+      SESSIONS_AFTER
     );
     if (window.length === 0) {
       setState("empty");
