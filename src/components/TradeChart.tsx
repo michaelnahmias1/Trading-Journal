@@ -54,6 +54,8 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
   const containerRef = useRef<HTMLDivElement>(null);
   const [bars, setBars] = useState<Bar[] | null>(null);
   const [state, setState] = useState<"loading" | "ready" | "empty">("loading");
+  const [failDetail, setFailDetail] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0); // bumping re-runs the fetch (נסה שוב)
 
   const symbol = trade.symbol.toUpperCase(); // normalized everywhere
   const isClosed = trade.exit_price != null && trade.exit_date != null;
@@ -64,22 +66,37 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
   useEffect(() => {
     const ctrl = new AbortController();
     setState("loading");
+    setFailDetail(null);
     fetch(
       `/api/history?symbol=${encodeURIComponent(symbol)}&from=${from}&to=${to}`,
       { signal: ctrl.signal }
     )
       .then(async (res) => {
-        if (!res.ok) throw new Error(String(res.status));
+        if (!res.ok) {
+          // Surface the server's reason (which source failed and why) instead
+          // of a bare status code — this is what makes failures debuggable.
+          let msg = `שגיאה ${res.status}`;
+          try {
+            const body = (await res.json()) as { error?: string };
+            if (body.error) msg = body.error;
+          } catch {
+            // non-JSON error body — keep the status text
+          }
+          throw new Error(msg);
+        }
         const { bars } = (await res.json()) as { bars: Bar[] };
         if (!Array.isArray(bars) || bars.length === 0) throw new Error("empty");
         setBars(bars);
         setState("ready");
       })
       .catch((e: unknown) => {
-        if ((e as Error)?.name !== "AbortError") setState("empty");
+        if ((e as Error)?.name !== "AbortError") {
+          setFailDetail((e as Error)?.message ?? null);
+          setState("empty");
+        }
       });
     return () => ctrl.abort();
-  }, [symbol, from, to]);
+  }, [symbol, from, to, attempt]);
 
   useEffect(() => {
     if (state !== "ready" || !bars || !containerRef.current) return;
@@ -142,8 +159,9 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
 
     const entryTime = window[entryIdx].time;
     const exitTime = exitIdx != null ? window[exitIdx].time : null;
+    // Small arrows by spec — size 1 keeps them subtle against the black bars.
     const markers: SeriesMarker<Time>[] = [
-      long ? buyMarker(entryTime, "כניסה", 2) : sellMarker(entryTime, "כניסה", 2),
+      long ? buyMarker(entryTime, "כניסה", 1) : sellMarker(entryTime, "כניסה", 1),
     ];
 
     // Partial closes: smaller markers so scaling-out is visible. A tranche
@@ -156,7 +174,7 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
       markers.push(long ? sellMarker(t, "מימוש", 1) : buyMarker(t, "מימוש", 1));
     }
     if (exitTime) {
-      markers.push(long ? sellMarker(exitTime, "יציאה", 2) : buyMarker(exitTime, "יציאה", 2));
+      markers.push(long ? sellMarker(exitTime, "יציאה", 1) : buyMarker(exitTime, "יציאה", 1));
     }
     markers.sort((a, b) => String(a.time).localeCompare(String(b.time)));
     // v5 API: markers are created via createSeriesMarkers, not series.setMarkers.
@@ -190,10 +208,22 @@ export function TradeChart({ trade, closes }: { trade: Trade; closes: TradeClose
   if (state === "empty") {
     return (
       <div
-        className="flex items-center justify-center text-muted text-sm"
+        className="flex flex-col items-center justify-center gap-2 text-center px-4"
         style={{ height: HEIGHT }}
       >
-        אין נתונים
+        <p className="text-muted text-sm">אין נתונים</p>
+        {failDetail && (
+          <p dir="ltr" className="text-muted/70 text-xs break-all max-w-full">
+            {failDetail}
+          </p>
+        )}
+        <button
+          type="button"
+          onClick={() => setAttempt((n) => n + 1)}
+          className="text-accent text-sm border border-border rounded-md px-3 py-1.5 hover:bg-surface-2"
+        >
+          נסה שוב
+        </button>
       </div>
     );
   }

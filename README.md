@@ -45,7 +45,10 @@ aggregate only, never per-trade.
 - Market data behind a swappable interface: **Finnhub** (quotes, key configured
   in production) + a **separate** FX API (exchangerate.host, ≤3 calls/day via a
   shared DB cache). A keyless Yahoo/Stooq/Frankfurter fallback acts as a safety
-  net, and Yahoo/Stooq also serve the daily history for the trade chart.
+  net. Daily history for the trade chart comes from **Twelve Data**
+  (`TWELVEDATA_API_KEY`, free tier) with Stooq/Yahoo as keyless fallbacks —
+  the keyless pair is blocked/quota-exhausted from shared serverless IPs, so
+  the key is required in practice for the chart.
   **There are no mock prices** — when a source is unavailable the UI says
   "אין נתונים"; values are never invented. All external calls go through
   server-side route handlers (`/api/quote`, `/api/fx`, `/api/history`) — keys
@@ -84,6 +87,10 @@ Fill in:
   key is missing the app falls back to the keyless Yahoo/Stooq/Frankfurter
   sources (real data, possibly delayed); **there are no mock prices** — an
   unreachable source shows "אין נתונים".
+- `TWELVEDATA_API_KEY` — daily OHLC for the per-trade chart. Free key at
+  [twelvedata.com](https://twelvedata.com) (~800 req/day; the immutable DB
+  cache means each closed trade is fetched once, ever). Without it the chart
+  falls back to Stooq/Yahoo, which usually fail from datacenter IPs.
 
 ### 4. Run
 
