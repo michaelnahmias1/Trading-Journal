@@ -65,7 +65,7 @@ export function TagEditorModal({
       <form
         onSubmit={onSubmit}
         onClick={(e) => e.stopPropagation()}
-        className="bg-surface border border-border rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md p-5 space-y-4"
+        className="bg-surface border border-border rounded-t-2xl sm:rounded-2xl w-full sm:max-w-md p-5 space-y-4 max-h-[85dvh] overflow-y-auto"
       >
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold">תגיות — {trade.symbol}</h2>
@@ -78,7 +78,7 @@ export function TagEditorModal({
           value={tagNames}
           onChange={setTagNames}
           suggestions={allTags.map((t) => t.name)}
-          placeholder="הקלידו תגית — Enter מוסיף (למשל FOMO)"
+          placeholder="הקלידו תגית (למשל FOMO) ולחצו הוסף"
         />
 
         {error && <p className="text-neg text-sm">{error}</p>}

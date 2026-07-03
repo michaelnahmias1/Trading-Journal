@@ -3,15 +3,17 @@
 import { useMemo, useRef, useState } from "react";
 import { normalizeTagName } from "@/lib/tags";
 
-// Chips input for free-form tags: Enter or comma commits the typed text as a
-// chip; Backspace on an empty input removes the last chip; suggestions come
-// from the user's existing tags (case-insensitive). Deliberately tiny — tags
-// are optional and must add zero friction to fast logging.
+// Chips input for free-form tags: Enter/comma or the "הוסף" button commits the
+// typed text; existing tags render as tappable "+ name" chips IN THE NORMAL
+// FLOW below the input — never as a floating overlay, so they can't cover the
+// form's save button (the recurring mobile bug). Backspace on an empty input
+// removes the last chip. Deliberately tiny — tags are optional and must add
+// zero friction to fast logging.
 export function TagInput({
   value,
   onChange,
   suggestions,
-  placeholder = "תגיות (לא חובה) — Enter מוסיף",
+  placeholder = "תגיות (לא חובה)",
 }: {
   value: string[];
   onChange: (names: string[]) => void;
@@ -20,7 +22,6 @@ export function TagInput({
   placeholder?: string;
 }) {
   const [text, setText] = useState("");
-  const [focused, setFocused] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const selectedLower = useMemo(() => new Set(value.map((v) => v.toLowerCase())), [value]);
@@ -30,7 +31,7 @@ export function TagInput({
     return suggestions
       .filter((s) => !selectedLower.has(s.toLowerCase()))
       .filter((s) => (q ? s.toLowerCase().includes(q) : true))
-      .slice(0, 6);
+      .slice(0, 8);
   }, [text, suggestions, selectedLower]);
 
   function commit(raw: string) {
@@ -59,8 +60,12 @@ export function TagInput({
     }
   }
 
+  // Keeps the input focused when tapping the add button / suggestion chips, so
+  // several tags can be added in a row without the keyboard bouncing.
+  const keepFocus = (e: React.PointerEvent) => e.preventDefault();
+
   return (
-    <div className="relative">
+    <div className="space-y-2">
       <div
         className="bg-surface-2 border border-border rounded-md px-2 py-1.5 text-sm w-full flex flex-wrap items-center gap-1.5 focus-within:border-accent cursor-text"
         onClick={() => inputRef.current?.focus()}
@@ -91,29 +96,39 @@ export function TagInput({
           placeholder={value.length === 0 ? placeholder : ""}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          onFocus={() => setFocused(true)}
-          // Delay so a click on a suggestion lands before the list closes.
+          // A trade saved with text still sitting in the field must not lose it.
           onBlur={() => {
-            setTimeout(() => setFocused(false), 150);
             if (text.trim()) commit(text);
           }}
         />
+        {text.trim() !== "" && (
+          <button
+            type="button"
+            onPointerDown={keepFocus}
+            onClick={(e) => {
+              e.stopPropagation();
+              commit(text);
+            }}
+            className="bg-accent text-white rounded-md px-2.5 py-1 text-xs font-medium shrink-0"
+          >
+            + הוסף
+          </button>
+        )}
       </div>
 
-      {focused && matches.length > 0 && (
-        <div className="absolute z-40 mt-1 w-full bg-surface border border-border rounded-md shadow-lg overflow-hidden">
+      {/* Existing tags as one-tap chips — in-flow, so the content below (the
+          form's save button) is pushed down, never hidden. */}
+      {matches.length > 0 && (
+        <div className="flex flex-wrap gap-1.5">
           {matches.map((s) => (
             <button
               key={s}
               type="button"
-              // mousedown beats the input's blur, so the click always lands.
-              onMouseDown={(e) => {
-                e.preventDefault();
-                commit(s);
-              }}
-              className="block w-full text-start px-3 py-2 text-sm hover:bg-surface-2"
+              onPointerDown={keepFocus}
+              onClick={() => commit(s)}
+              className="bg-surface-2 border border-border rounded-full px-2.5 py-1 text-xs text-muted hover:text-text hover:border-accent"
             >
-              {s}
+              + {s}
             </button>
           ))}
         </div>
