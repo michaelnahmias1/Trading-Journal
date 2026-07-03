@@ -97,16 +97,17 @@ export function DashboardClient({
         missingSymbols={missingSymbols}
       />
 
-      <div className="bg-surface border border-border rounded-xl p-5">
-        <h2 className="text-sm uppercase tracking-wide text-muted mb-3">פילוח ההון</h2>
-        <AllocationDonut value={portfolio} fxRate={fxRate} />
-      </div>
-
       <TaxLine balance={tax} trades={closed} />
 
       <div>
         <h2 className="text-sm uppercase tracking-wide text-muted mb-3">תוצאות (ברוטו)</h2>
         <Scoreboard stats={stats} />
+      </div>
+
+      {/* Allocation sits at the bottom, directly above the equity curve. */}
+      <div className="bg-surface border border-border rounded-xl p-5">
+        <h2 className="text-sm uppercase tracking-wide text-muted mb-3">פילוח ההון</h2>
+        <AllocationDonut value={portfolio} fxRate={fxRate} />
       </div>
 
       <div className="bg-surface border border-border rounded-xl p-5">
