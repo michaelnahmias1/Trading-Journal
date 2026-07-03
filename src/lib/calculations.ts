@@ -361,6 +361,8 @@ interface NativeParts {
   cash: number;
   openCost: number;
   openLiveNet: number;
+  /** Open SHORT notional at entry — display-only exposure, NEVER in the total. */
+  shortExposure: number;
 }
 
 export interface PortfolioValue {
@@ -375,13 +377,20 @@ export interface PortfolioValue {
   openCostIls: number;
   openLiveNetUsd: number;
   openLiveNetIls: number;
+  // Open SHORT notional at entry (entry_price × remaining qty). Shorts are
+  // opened on borrow — they consume no cash and add no position cost, so this
+  // is NOT part of the total (INVARIANT: broker model). It exists so the
+  // allocation view can show short exposure honestly, from the SAME
+  // decomposition the portfolio panel uses — the two can never disagree.
+  shortExposureUsd: number;
+  shortExposureIls: number;
 }
 
 /** Cash / position-cost / live-net split, accumulated per native currency. */
 function nativeBreakdown(input: PortfolioInput): Record<Currency, NativeParts> {
   const acc: Record<Currency, NativeParts> = {
-    USD: { cash: input.initialCapitalUsd, openCost: 0, openLiveNet: 0 },
-    ILS: { cash: input.initialCapitalIls, openCost: 0, openLiveNet: 0 },
+    USD: { cash: input.initialCapitalUsd, openCost: 0, openLiveNet: 0, shortExposure: 0 },
+    ILS: { cash: input.initialCapitalIls, openCost: 0, openLiveNet: 0, shortExposure: 0 },
   };
 
   // Realized net from fully-closed trades lands in cash.
@@ -405,6 +414,9 @@ function nativeBreakdown(input: PortfolioInput): Record<Currency, NativeParts> {
       const cost = t.entry_price * remaining;
       parts.cash -= cost;
       parts.openCost += cost;
+    } else {
+      // Exposure only — not cash, not cost, not part of the total (see above).
+      parts.shortExposure += t.entry_price * remaining;
     }
 
     // Live unrealized net on the remaining quantity. Quote keys are uppercase
@@ -442,5 +454,7 @@ export function portfolioValue(input: PortfolioInput): PortfolioValue {
     openCostIls: b.ILS.openCost,
     openLiveNetUsd: b.USD.openLiveNet,
     openLiveNetIls: b.ILS.openLiveNet,
+    shortExposureUsd: b.USD.shortExposure,
+    shortExposureIls: b.ILS.shortExposure,
   };
 }

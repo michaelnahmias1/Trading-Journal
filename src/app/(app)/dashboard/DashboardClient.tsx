@@ -1,7 +1,7 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo } from "react";
-import { EquityCurveChart } from "@/components/EquityCurveChart";
 import { PortfolioPanel } from "@/components/PortfolioPanel";
 import { Scoreboard } from "@/components/Scoreboard";
 import { TaxLine } from "@/components/TaxLine";
@@ -17,6 +17,17 @@ import {
   taxBalance,
 } from "@/lib/calculations";
 import type { Profile, Trade, TradeClose } from "@/lib/types";
+
+// Charts are code-split so Recharts never blocks the dashboard's first paint;
+// the placeholders match the final dimensions, so nothing shifts when they land.
+const EquityCurveChart = dynamic(
+  () => import("@/components/EquityCurveChart").then((m) => m.EquityCurveChart),
+  { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-lg bg-surface-2/50" /> }
+);
+const AllocationDonut = dynamic(
+  () => import("@/components/AllocationDonut").then((m) => m.AllocationDonut),
+  { ssr: false, loading: () => <div className="h-48 animate-pulse rounded-lg bg-surface-2/50" /> }
+);
 
 // All numbers derive from one filtered trade set, recomputed reactively when the
 // global timeframe changes. Portfolio value is current STATE — timeframe-
@@ -85,6 +96,11 @@ export function DashboardClient({
         fxAsOf={fxAsOf}
         missingSymbols={missingSymbols}
       />
+
+      <div className="bg-surface border border-border rounded-xl p-5">
+        <h2 className="text-sm uppercase tracking-wide text-muted mb-3">פילוח ההון</h2>
+        <AllocationDonut value={portfolio} fxRate={fxRate} />
+      </div>
 
       <TaxLine balance={tax} trades={closed} />
 

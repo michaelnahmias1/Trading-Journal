@@ -437,6 +437,33 @@ describe("portfolioValue breakdown — cash + entry cost + live net", () => {
     expect(v.cashUsd).toBeCloseTo(10000, 6); // cash untouched by the short
     expect(v.openLiveNetUsd).toBeCloseTo(75, 6); // short up: gross +100 → net 75
     expect(v.nativeUsd).toBeCloseTo(10000 + 75, 6); // value = initial + P&L only
+    // …but the exposure IS reported for the allocation view (display-only).
+    expect(v.shortExposureUsd).toBeCloseTo(1000, 6); // 100 × 10 at entry
+    expect(v.shortExposureIls).toBeCloseTo(0, 6);
+  });
+
+  it("short exposure shrinks with partial closes and never leaks into the total", () => {
+    const short = makeTrade({
+      id: "s",
+      direction: "short",
+      exit_price: null,
+      exit_date: null,
+      entry_price: 100,
+      quantity: 10,
+      symbol: "TSLA",
+    });
+    const v = portfolioValue({
+      ...base,
+      openTrades: [short],
+      quotes: { TSLA: 100 }, // flat — no live P&L, isolates the exposure math
+      closesByTrade: { s: [makeClose({ trade_id: "s", quantity: 4, close_price: 100 })] },
+    });
+    expect(v.shortExposureUsd).toBeCloseTo(600, 6); // entry × remaining 6
+    expect(v.nativeUsd).toBeCloseTo(10000, 6); // exposure not in the value
+    // longs contribute nothing to short exposure
+    const long = makeTrade({ id: "l", exit_price: null, exit_date: null, symbol: "MSFT" });
+    const v2 = portfolioValue({ ...base, openTrades: [long], quotes: {} });
+    expect(v2.shortExposureUsd).toBeCloseTo(0, 6);
   });
 
   it("a LONG and a SHORT together: only the long's cost is tied up", () => {
