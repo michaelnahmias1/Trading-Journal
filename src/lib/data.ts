@@ -1,5 +1,5 @@
 import { createClient, getCurrentUser } from "@/lib/supabase/server";
-import type { Profile, Strategy, Trade, TradeClose } from "@/lib/types";
+import type { Profile, Strategy, Tag, Trade, TradeClose, TradeTag } from "@/lib/types";
 
 // Server-side data access. RLS guarantees each query only returns the caller's
 // rows, so we never filter by user_id here — the database does it.
@@ -46,6 +46,30 @@ export async function getStrategies(): Promise<Strategy[]> {
     .order("name", { ascending: true });
   if (error) throw error;
   return (data ?? []) as Strategy[];
+}
+
+/** The caller's tags, alphabetical. RLS scopes rows to the caller. */
+export async function getTags(): Promise<Tag[]> {
+  const supabase = await createClient();
+  const { data, error } = await supabase
+    .from("tags")
+    .select("*")
+    .order("name", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as Tag[];
+}
+
+/**
+ * Trade↔tag links. Pass a `tradeId` for one trade's links (detail page); omit
+ * it for all of them (trades list, grouped by trade_id on the client).
+ */
+export async function getTradeTags(tradeId?: string): Promise<TradeTag[]> {
+  const supabase = await createClient();
+  let query = supabase.from("trade_tags").select("*");
+  if (tradeId) query = query.eq("trade_id", tradeId);
+  const { data, error } = await query;
+  if (error) throw error;
+  return (data ?? []) as TradeTag[];
 }
 
 /** The caller's profile, creating a default row if the trigger hasn't yet. */

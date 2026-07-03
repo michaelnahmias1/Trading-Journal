@@ -10,7 +10,7 @@ import {
   taxableBase,
   totalCommissions,
 } from "@/lib/calculations";
-import { getStrategies, getTrade, getTradeCloses } from "@/lib/data";
+import { getStrategies, getTags, getTrade, getTradeCloses, getTradeTags } from "@/lib/data";
 import { formatMoney, formatNumber, pnlColor } from "@/lib/format";
 import type { Currency } from "@/lib/types";
 import { EditTradeButton } from "./EditTradeButton";
@@ -33,12 +33,19 @@ export default async function TradeDetailPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  const [trade, strategies, closes] = await Promise.all([
+  const [trade, strategies, closes, allTags, tradeTagLinks] = await Promise.all([
     getTrade(id),
     getStrategies(),
     getTradeCloses(id),
+    getTags(),
+    getTradeTags(id),
   ]);
   if (!trade) notFound();
+
+  const tradeTagNames = tradeTagLinks
+    .map((tt) => allTags.find((t) => t.id === tt.tag_id)?.name)
+    .filter((n): n is string => n != null)
+    .sort((a, b) => a.localeCompare(b));
 
   const ccy = trade.native_currency as Currency;
   const closed = isClosed(trade);
@@ -83,6 +90,19 @@ export default async function TradeDetailPage({
         {setup && <span className="text-muted text-sm">· {setup}</span>}
       </div>
 
+      {tradeTagNames.length > 0 && (
+        <div className="flex flex-wrap gap-1.5 -mt-3">
+          {tradeTagNames.map((name) => (
+            <span
+              key={name}
+              className="inline-block bg-surface-2 border border-border rounded-full px-2 py-0.5 text-xs text-muted"
+            >
+              {name}
+            </span>
+          ))}
+        </div>
+      )}
+
       <div className="grid md:grid-cols-2 gap-4">
         {/* Result: gross and net side by side. Gross is always visible. */}
         <div className="bg-surface border border-border rounded-xl p-5">
@@ -124,7 +144,12 @@ export default async function TradeDetailPage({
         <div className="bg-surface border border-border rounded-xl p-5">
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-sm uppercase tracking-wide text-muted">תכנון מול ביצוע</h2>
-            <EditTradeButton trade={trade} strategies={strategies} />
+            <EditTradeButton
+              trade={trade}
+              strategies={strategies}
+              allTags={allTags}
+              initialTagNames={tradeTagNames}
+            />
           </div>
 
           {/* The plan — set before the trade. */}

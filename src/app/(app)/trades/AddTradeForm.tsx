@@ -1,8 +1,10 @@
 "use client";
 
 import { useState } from "react";
+import { TagInput } from "@/components/TagInput";
 import { createClient } from "@/lib/supabase/client";
-import type { Strategy, Trade } from "@/lib/types";
+import { saveTradeTags } from "@/lib/tags";
+import type { Strategy, Tag, Trade } from "@/lib/types";
 
 const today = () => new Date().toISOString().slice(0, 10);
 
@@ -10,10 +12,12 @@ const today = () => new Date().toISOString().slice(0, 10);
 // exit fields tucked behind "More". Logging a trade should take seconds.
 export function AddTradeForm({
   strategies,
+  tags = [],
   defaultCommission,
   onAdded,
 }: {
   strategies: Strategy[];
+  tags?: Tag[];
   defaultCommission: number;
   onAdded: (trade?: Trade) => void;
 }) {
@@ -21,6 +25,7 @@ export function AddTradeForm({
   const [showMore, setShowMore] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tagNames, setTagNames] = useState<string[]>([]);
 
   const [form, setForm] = useState({
     symbol: "",
@@ -91,12 +96,26 @@ export function AddTradeForm({
       .select()
       .single();
 
-    setBusy(false);
     if (error) {
+      setBusy(false);
       setError(error.message);
       return;
     }
 
+    // Attach the chosen tags (creating new ones as needed). A tag failure must
+    // not lose the trade that was just saved — surface it, keep the form open.
+    if (tagNames.length > 0 && data) {
+      const tagErr = await saveTradeTags(supabase, user.id, (data as Trade).id, tagNames, tags);
+      if (tagErr) {
+        setBusy(false);
+        setError(`העסקה נשמרה, אך שמירת התגיות נכשלה: ${tagErr}`);
+        onAdded((data as Trade) ?? undefined);
+        return;
+      }
+    }
+    setBusy(false);
+
+    setTagNames([]);
     setForm((f) => ({
       ...f,
       symbol: "",
@@ -281,6 +300,14 @@ export function AddTradeForm({
               className={field}
               value={form.notes}
               onChange={(e) => set("notes", e.target.value)}
+            />
+          </div>
+          <div className="col-span-2 md:col-span-4">
+            <label className={labelCls}>תגיות</label>
+            <TagInput
+              value={tagNames}
+              onChange={setTagNames}
+              suggestions={tags.map((t) => t.name)}
             />
           </div>
         </div>

@@ -2,19 +2,27 @@
 
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { TagInput } from "@/components/TagInput";
 import { createClient } from "@/lib/supabase/client";
-import type { Strategy, Trade } from "@/lib/types";
+import { saveTradeTags } from "@/lib/tags";
+import type { Strategy, Tag, Trade } from "@/lib/types";
 
 // Edit an existing trade. Mirrors the fields of AddTradeForm but pre-filled and
 // issued as an UPDATE. Reached from the long-press action menu on the trades list.
 export function EditTradeModal({
   trade,
   strategies,
+  allTags,
+  initialTagNames,
   onClose,
   onSaved,
 }: {
   trade: Trade;
   strategies: Strategy[];
+  /** The user's tags (autocomplete). Omit to hide the tags field entirely. */
+  allTags?: Tag[];
+  /** Names currently attached to this trade. */
+  initialTagNames?: string[];
   onClose: () => void;
   /** Optional: receive the updated row so a parent list can update instantly. */
   onSaved?: (trade: Trade) => void;
@@ -22,6 +30,7 @@ export function EditTradeModal({
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [tagNames, setTagNames] = useState<string[]>(initialTagNames ?? []);
 
   const str = (n: number | null) => (n == null ? "" : String(n));
 
@@ -85,11 +94,28 @@ export function EditTradeModal({
       .select()
       .single();
 
-    setBusy(false);
     if (error) {
+      setBusy(false);
       setError(error.message);
       return;
     }
+
+    // Reconcile the trade's tags to the chips currently shown (add/remove).
+    if (allTags) {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (user) {
+        const tagErr = await saveTradeTags(supabase, user.id, trade.id, tagNames, allTags);
+        if (tagErr) {
+          setBusy(false);
+          setError(`העסקה נשמרה, אך שמירת התגיות נכשלה: ${tagErr}`);
+          return;
+        }
+      }
+    }
+
+    setBusy(false);
     onClose();
     // Let a parent list reflect the edit immediately; fall back to a server
     // refresh for callers (e.g. the detail page) that don't track local state.
@@ -257,6 +283,16 @@ export function EditTradeModal({
               onChange={(e) => set("notes", e.target.value)}
             />
           </div>
+          {allTags && (
+            <div className="col-span-2">
+              <label className={labelCls}>תגיות</label>
+              <TagInput
+                value={tagNames}
+                onChange={setTagNames}
+                suggestions={allTags.map((t) => t.name)}
+              />
+            </div>
+          )}
         </div>
 
         {error && <p className="text-neg text-sm">{error}</p>}

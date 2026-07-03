@@ -63,6 +63,26 @@ export interface Strategy {
   created_at: string;
 }
 
+/**
+ * A free-form behavioral/contextual label ("FOMO", "earnings"…). A SECONDARY
+ * dimension, separate from setups: setups score the strategy edge; tags
+ * annotate behavior to extract lessons. Unique per user, case-insensitively.
+ */
+export interface Tag {
+  id: string;
+  user_id: string;
+  name: string;
+  created_at: string;
+}
+
+/** Many-to-many link between a trade and a tag. */
+export interface TradeTag {
+  trade_id: string;
+  tag_id: string;
+  user_id: string;
+  created_at: string;
+}
+
 export interface Profile {
   id: string; // === auth.uid()
   initial_capital_usd: number;

@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import type { Strategy, Trade } from "@/lib/types";
+import type { Strategy, Tag, Trade } from "@/lib/types";
 import { EditTradeModal } from "../EditTradeModal";
 
 // Inline "edit" entry point for the trade detail page, so the plan fields
@@ -10,9 +10,13 @@ import { EditTradeModal } from "../EditTradeModal";
 export function EditTradeButton({
   trade,
   strategies,
+  allTags,
+  initialTagNames,
 }: {
   trade: Trade;
   strategies: Strategy[];
+  allTags?: Tag[];
+  initialTagNames?: string[];
 }) {
   const [open, setOpen] = useState(false);
   return (
@@ -27,6 +31,8 @@ export function EditTradeButton({
         <EditTradeModal
           trade={trade}
           strategies={strategies}
+          allTags={allTags}
+          initialTagNames={initialTagNames}
           onClose={() => setOpen(false)}
         />
       )}

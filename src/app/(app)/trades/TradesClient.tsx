@@ -2,7 +2,11 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Scoreboard } from "@/components/Scoreboard";
+import { TimeframeToggle } from "@/components/TimeframeToggle";
 import {
+  computeStats,
+  filterClosedByTimeframe,
   grossPnl,
   isClosed,
   netFromGross,
@@ -14,7 +18,8 @@ import {
 import { formatMoney, formatNumber, formatPercent, pnlColor } from "@/lib/format";
 import { createClient } from "@/lib/supabase/client";
 import { useLiveQuotes } from "@/lib/useLiveQuotes";
-import type { Currency, Strategy, Trade, TradeClose } from "@/lib/types";
+import { useTimeframe } from "@/lib/useTimeframe";
+import type { Currency, Strategy, Tag, Trade, TradeClose, TradeTag } from "@/lib/types";
 import { AddTradeForm } from "./AddTradeForm";
 import { EditTradeModal } from "./EditTradeModal";
 
@@ -25,11 +30,15 @@ export function TradesClient({
   strategies,
   defaultCommission,
   closes,
+  tags = [],
+  tradeTags = [],
 }: {
   trades: Trade[];
   strategies: Strategy[];
   defaultCommission: number;
   closes: TradeClose[];
+  tags?: Tag[];
+  tradeTags?: TradeTag[];
 }) {
   const router = useRouter();
   const [filter, setFilter] = useState<Filter>("open");
@@ -62,7 +71,41 @@ export function TradesClient({
 
   const open = useMemo(() => trades.filter((t) => !isClosed(t)), [trades]);
   const closed = useMemo(() => trades.filter(isClosed), [trades]);
-  const rows = filter === "open" ? open : closed;
+
+  // ── Tags — a secondary, behavioral dimension over CLOSED trades. ────────────
+  const tagsById = useMemo(() => new Map(tags.map((t) => [t.id, t] as const)), [tags]);
+  const tagsByTrade = useMemo(() => {
+    const map: Record<string, Tag[]> = {};
+    for (const tt of tradeTags) {
+      const tag = tagsById.get(tt.tag_id);
+      if (tag) (map[tt.trade_id] ??= []).push(tag);
+    }
+    for (const list of Object.values(map)) list.sort((a, b) => a.name.localeCompare(b.name));
+    return map;
+  }, [tradeTags, tagsById]);
+
+  // Filter the closed list by one tag; its stats panel respects the global
+  // timeframe and feeds the SAME pure computeStats — no new money math.
+  const [tagFilter, setTagFilter] = useState<string>(""); // tag id or ""
+  const [timeframe, setTimeframe] = useTimeframe("year");
+  const closedByTag = useMemo(
+    () =>
+      tagFilter
+        ? closed.filter((t) => (tagsByTrade[t.id] ?? []).some((tag) => tag.id === tagFilter))
+        : closed,
+    [closed, tagFilter, tagsByTrade]
+  );
+  const tagStats = useMemo(
+    () => (tagFilter ? computeStats(filterClosedByTimeframe(closedByTag, timeframe)) : null),
+    [tagFilter, closedByTag, timeframe]
+  );
+
+  // Anchored tag popover for a closed row (small button, mobile-friendly).
+  const [tagPopover, setTagPopover] = useState<{ tradeId: string; x: number; y: number } | null>(
+    null
+  );
+
+  const rows = filter === "open" ? open : closedByTag;
 
   // Partial-close tranches grouped by trade — a partially-closed trade stays in
   // the OPEN list; only its remaining quantity shrinks.
@@ -174,25 +217,61 @@ export function TradesClient({
         <h1 className="text-xl font-semibold">עסקאות</h1>
         <AddTradeForm
           strategies={strategies}
+          tags={tags}
           defaultCommission={defaultCommission}
           onAdded={onAdded}
         />
       </div>
 
-      <div className="inline-flex bg-surface border border-border rounded-lg p-1 text-sm">
-        <button
-          onClick={() => setFilter("open")}
-          className={`px-3 py-1 rounded-md ${filter === "open" ? "bg-surface-2" : "text-muted"}`}
-        >
-          פתוחות ({open.length})
-        </button>
-        <button
-          onClick={() => setFilter("closed")}
-          className={`px-3 py-1 rounded-md ${filter === "closed" ? "bg-surface-2" : "text-muted"}`}
-        >
-          סגורות ({closed.length})
-        </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex bg-surface border border-border rounded-lg p-1 text-sm">
+          <button
+            onClick={() => setFilter("open")}
+            className={`px-3 py-1 rounded-md ${filter === "open" ? "bg-surface-2" : "text-muted"}`}
+          >
+            פתוחות ({open.length})
+          </button>
+          <button
+            onClick={() => setFilter("closed")}
+            className={`px-3 py-1 rounded-md ${filter === "closed" ? "bg-surface-2" : "text-muted"}`}
+          >
+            סגורות ({closed.length})
+          </button>
+        </div>
+
+        {/* Tag filter — closed trades only (tags are a lessons-extraction lens). */}
+        {filter === "closed" && tags.length > 0 && (
+          <select
+            value={tagFilter}
+            onChange={(e) => setTagFilter(e.target.value)}
+            className="bg-surface-2 border border-border rounded-md px-3 py-1.5 text-sm outline-none focus:border-accent"
+          >
+            <option value="">כל התגיות</option>
+            {tags.map((t) => (
+              <option key={t.id} value={t.id}>
+                {t.name}
+              </option>
+            ))}
+          </select>
+        )}
       </div>
+
+      {/* Per-tag scoreboard: the SAME aggregate stats, over the tag-filtered
+          closed set, respecting the global timeframe. */}
+      {filter === "closed" && tagFilter && tagStats && (
+        <div className="space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <p className="text-muted text-sm">
+              סטטיסטיקה לתגית{" "}
+              <span className="text-text font-medium">
+                {tagsById.get(tagFilter)?.name ?? ""}
+              </span>
+            </p>
+            <TimeframeToggle value={timeframe} onChange={setTimeframe} />
+          </div>
+          <Scoreboard stats={tagStats} />
+        </div>
+      )}
 
       <p className="text-muted text-xs">
         טיפ: הקשה על עסקה פותחת את הפרטים. לחיצה ארוכה (או קליק ימני) פותחת עריכה ומחיקה.
@@ -218,13 +297,19 @@ export function TradesClient({
                 {filter === "closed" ? "נטו" : "נטו (חי)"}
               </th>
               <th className="text-start font-medium px-4 py-3">סטאפ</th>
+              {filter === "closed" && <th className="px-2 py-3" aria-label="תגיות" />}
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td colSpan={10} className="px-4 py-8 text-center text-muted">
-                  אין עסקאות {filter === "open" ? "פתוחות" : "סגורות"} עדיין.
+                <td
+                  colSpan={filter === "closed" ? 11 : 10}
+                  className="px-4 py-8 text-center text-muted"
+                >
+                  {tagFilter
+                    ? "אין עסקאות סגורות עם התגית הזו."
+                    : `אין עסקאות ${filter === "open" ? "פתוחות" : "סגורות"} עדיין.`}
                 </td>
               </tr>
             )}
@@ -298,12 +383,67 @@ export function TradesClient({
                     {net == null ? "—" : formatMoney(net, ccy, { signed: true })}
                   </td>
                   <td className="px-4 py-3 text-muted">{strategyName(t.strategy_id)}</td>
+                  {filter === "closed" && (
+                    <td className="px-2 py-3 text-end">
+                      {(tagsByTrade[t.id]?.length ?? 0) > 0 && (
+                        <button
+                          type="button"
+                          aria-label="הצגת תגיות"
+                          onClick={(e) => {
+                            // The row itself navigates; the tag balloon must not.
+                            e.stopPropagation();
+                            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                            setTagPopover((p) =>
+                              p?.tradeId === t.id
+                                ? null
+                                : { tradeId: t.id, x: r.left + r.width / 2, y: r.bottom + 6 }
+                            );
+                          }}
+                          className="text-muted hover:text-text text-xs px-1.5 py-0.5 rounded-md border border-border bg-surface-2/60"
+                        >
+                          🏷 {tagsByTrade[t.id].length}
+                        </button>
+                      )}
+                    </td>
+                  )}
                 </tr>
               );
             })}
           </tbody>
         </table>
       </div>
+
+      {/* Tag balloon for a closed row: transparent backdrop closes it, the
+          bubble is anchored under the row's tag button. */}
+      {tagPopover && (
+        <div
+          className="fixed inset-0 z-50"
+          onClick={(e) => {
+            e.stopPropagation();
+            setTagPopover(null);
+          }}
+        >
+          <div
+            className="fixed z-50 bg-surface border border-border rounded-lg shadow-xl p-2.5 max-w-56"
+            style={{
+              top: Math.min(tagPopover.y, window.innerHeight - 120),
+              left: Math.max(8, Math.min(tagPopover.x - 100, window.innerWidth - 232)),
+            }}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex flex-wrap gap-1.5">
+              {(tagsByTrade[tagPopover.tradeId] ?? []).map((tag) => (
+                <span
+                  key={tag.id}
+                  className="inline-block bg-surface-2 border border-border rounded-full px-2 py-0.5 text-xs"
+                >
+                  {tag.name}
+                </span>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Long-press / right-click action menu. */}
       {menuTrade && (
@@ -347,6 +487,8 @@ export function TradesClient({
         <EditTradeModal
           trade={editTrade}
           strategies={strategies}
+          allTags={tags}
+          initialTagNames={(tagsByTrade[editTrade.id] ?? []).map((t) => t.name)}
           onClose={() => setEditTrade(null)}
           onSaved={onSaved}
         />
