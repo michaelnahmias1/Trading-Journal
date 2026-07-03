@@ -88,6 +88,109 @@ export class YahooPriceProvider implements PriceProvider {
   }
 }
 
+// ── Daily OHLC history (for the per-trade chart) ─────────────────────────────
+
+export interface DailyBar {
+  time: string; // 'YYYY-MM-DD'
+  open: number;
+  high: number;
+  low: number;
+  close: number;
+}
+
+async function fetchYahooDailyHistory(
+  symbol: string,
+  from: string,
+  to: string
+): Promise<DailyBar[]> {
+  const period1 = Math.floor(Date.parse(`${from}T00:00:00Z`) / 1000);
+  // +1 day so the `to` session itself is included (period2 is exclusive-ish).
+  const period2 = Math.floor(Date.parse(`${to}T00:00:00Z`) / 1000) + 86_400;
+  const url =
+    `${CHART_BASE}/${encodeURIComponent(symbol.toUpperCase())}` +
+    `?interval=1d&period1=${period1}&period2=${period2}`;
+  const res = await fetch(url, { headers: HEADERS, next: { revalidate: 300 } });
+  if (!res.ok) throw new Error(`Yahoo history failed for ${symbol}: ${res.status}`);
+  const data = (await res.json()) as {
+    chart?: {
+      result?: {
+        timestamp?: number[];
+        indicators?: {
+          quote?: { open?: (number | null)[]; high?: (number | null)[]; low?: (number | null)[]; close?: (number | null)[] }[];
+        };
+      }[];
+    };
+  };
+  const result = data.chart?.result?.[0];
+  const ts = result?.timestamp ?? [];
+  const q = result?.indicators?.quote?.[0];
+  if (!q || ts.length === 0) throw new Error(`Yahoo history: no data for ${symbol}`);
+
+  const bars: DailyBar[] = [];
+  for (let i = 0; i < ts.length; i++) {
+    const open = q.open?.[i];
+    const high = q.high?.[i];
+    const low = q.low?.[i];
+    const close = q.close?.[i];
+    if (
+      typeof open !== "number" ||
+      typeof high !== "number" ||
+      typeof low !== "number" ||
+      typeof close !== "number"
+    ) {
+      continue; // partial bar — skip it rather than fabricate values
+    }
+    // The timestamp is the session's opening time in the exchange's timezone;
+    // the UTC calendar date of that moment is the trading date for US/EU hours.
+    bars.push({ time: new Date(ts[i] * 1000).toISOString().slice(0, 10), open, high, low, close });
+  }
+  return bars;
+}
+
+// Stooq daily-history CSV — the same second real source the quotes fall back
+// to when Yahoo rate-limits serverless IPs. Header: Date,Open,High,Low,Close,…
+async function fetchStooqDailyHistory(
+  symbol: string,
+  from: string,
+  to: string
+): Promise<DailyBar[]> {
+  const stooqSym = (symbol.includes(".") ? symbol : `${symbol}.us`).toLowerCase();
+  const d1 = from.replaceAll("-", "");
+  const d2 = to.replaceAll("-", "");
+  const url = `https://stooq.com/q/d/l/?s=${encodeURIComponent(stooqSym)}&d1=${d1}&d2=${d2}&i=d`;
+  const res = await fetch(url, { next: { revalidate: 300 } });
+  if (!res.ok) throw new Error(`Stooq history failed for ${symbol}: ${res.status}`);
+  const lines = (await res.text()).trim().split("\n");
+  const bars: DailyBar[] = [];
+  for (const line of lines.slice(1)) {
+    const [date, open, high, low, close] = line.split(",");
+    const o = Number(open), h = Number(high), l = Number(low), c = Number(close);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date ?? "")) continue;
+    if (![o, h, l, c].every((n) => Number.isFinite(n) && n > 0)) continue;
+    bars.push({ time: date, open: o, high: h, low: l, close: c });
+  }
+  if (bars.length === 0) throw new Error(`Stooq history: no data for ${symbol}`);
+  return bars;
+}
+
+/**
+ * Daily bars for [from, to] (inclusive, 'YYYY-MM-DD'). Yahoo first (keyless,
+ * like the quotes), Stooq as the second REAL source. Bars with missing OHLC
+ * are dropped, never invented; throws when both sources fail so the UI can
+ * say "אין נתונים".
+ */
+export async function fetchDailyHistory(
+  symbol: string,
+  from: string,
+  to: string
+): Promise<DailyBar[]> {
+  try {
+    return await fetchYahooDailyHistory(symbol, from, to);
+  } catch {
+    return fetchStooqDailyHistory(symbol, from, to);
+  }
+}
+
 export class YahooFxProvider implements FxProvider {
   async getUsdIlsRate(): Promise<FxResult> {
     // "USDILS=X" = how many ILS per 1 USD, intraday & live.

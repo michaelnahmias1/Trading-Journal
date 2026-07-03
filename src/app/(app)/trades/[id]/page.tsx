@@ -12,6 +12,7 @@ import {
 } from "@/lib/calculations";
 import { getStrategies, getTags, getTrade, getTradeCloses, getTradeTags } from "@/lib/data";
 import { formatMoney, formatNumber, pnlColor } from "@/lib/format";
+import { TradeChartSection } from "@/components/TradeChartSection";
 import type { Currency } from "@/lib/types";
 import { EditTradeButton } from "./EditTradeButton";
 import { OpenTradePanel } from "./OpenTradePanel";
@@ -203,6 +204,8 @@ export default async function TradeDetailPage({
           )}
         </div>
       </div>
+
+      <TradeChartSection trade={trade} closes={closes} />
 
       {closes.length > 0 && (
         <div className="bg-surface border border-border rounded-xl p-5">
