@@ -105,7 +105,13 @@ export function AddTradeForm({
     // Attach the chosen tags (creating new ones as needed). A tag failure must
     // not lose the trade that was just saved — surface it, keep the form open.
     if (tagNames.length > 0 && data) {
-      const tagErr = await saveTradeTags(supabase, user.id, (data as Trade).id, tagNames, tags);
+      const { error: tagErr } = await saveTradeTags(
+        supabase,
+        user.id,
+        (data as Trade).id,
+        tagNames,
+        tags
+      );
       if (tagErr) {
         setBusy(false);
         setError(`העסקה נשמרה, אך שמירת התגיות נכשלה: ${tagErr}`);

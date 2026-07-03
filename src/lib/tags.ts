@@ -23,11 +23,16 @@ export function dedupeTagNames(names: string[]): string[] {
   return out;
 }
 
+export interface SaveTradeTagsResult {
+  error: string | null;
+  /** The Tag rows now attached to the trade (for optimistic UI updates). */
+  attached: Tag[];
+}
+
 /**
  * Reconcile a trade's tags to exactly `names` (free-form creation included):
  * missing tags are created (deduped case-insensitively against the user's
  * existing tags), then the join rows are replaced. Names are normalized first.
- * Returns the error message on failure, null on success.
  */
 export async function saveTradeTags(
   supabase: SupabaseClient,
@@ -35,7 +40,7 @@ export async function saveTradeTags(
   tradeId: string,
   names: string[],
   existingTags: Tag[]
-): Promise<string | null> {
+): Promise<SaveTradeTagsResult> {
   const wanted = dedupeTagNames(names);
 
   // Resolve each wanted name to a tag id, creating the ones that don't exist.
@@ -52,28 +57,28 @@ export async function saveTradeTags(
       // Re-read and resolve instead of failing the whole save.
       if (error.code === "23505") {
         const { data: all, error: reread } = await supabase.from("tags").select("*");
-        if (reread) return reread.message;
+        if (reread) return { error: reread.message, attached: [] };
         for (const t of (all ?? []) as Tag[]) byLower.set(t.name.toLowerCase(), t);
       } else {
-        return error.message;
+        return { error: error.message, attached: [] };
       }
     } else {
       for (const t of (created ?? []) as Tag[]) byLower.set(t.name.toLowerCase(), t);
     }
   }
 
-  const tagIds = wanted
-    .map((n) => byLower.get(n.toLowerCase())?.id)
-    .filter((id): id is string => id != null);
+  const attached = wanted
+    .map((n) => byLower.get(n.toLowerCase()))
+    .filter((t): t is Tag => t != null);
 
   // Replace the join set (delete then insert — the trade's tag list is small).
   const { error: delErr } = await supabase.from("trade_tags").delete().eq("trade_id", tradeId);
-  if (delErr) return delErr.message;
-  if (tagIds.length > 0) {
+  if (delErr) return { error: delErr.message, attached: [] };
+  if (attached.length > 0) {
     const { error: insErr } = await supabase
       .from("trade_tags")
-      .insert(tagIds.map((tag_id) => ({ trade_id: tradeId, tag_id, user_id: userId })));
-    if (insErr) return insErr.message;
+      .insert(attached.map((t) => ({ trade_id: tradeId, tag_id: t.id, user_id: userId })));
+    if (insErr) return { error: insErr.message, attached: [] };
   }
-  return null;
+  return { error: null, attached };
 }

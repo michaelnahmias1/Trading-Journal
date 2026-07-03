@@ -106,7 +106,13 @@ export function EditTradeModal({
         data: { user },
       } = await supabase.auth.getUser();
       if (user) {
-        const tagErr = await saveTradeTags(supabase, user.id, trade.id, tagNames, allTags);
+        const { error: tagErr } = await saveTradeTags(
+          supabase,
+          user.id,
+          trade.id,
+          tagNames,
+          allTags
+        );
         if (tagErr) {
           setBusy(false);
           setError(`העסקה נשמרה, אך שמירת התגיות נכשלה: ${tagErr}`);

@@ -2,11 +2,7 @@
 
 import { useRouter } from "next/navigation";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Scoreboard } from "@/components/Scoreboard";
-import { TimeframeToggle } from "@/components/TimeframeToggle";
 import {
-  computeStats,
-  filterClosedByTimeframe,
   grossPnl,
   isClosed,
   netFromGross,
@@ -18,10 +14,10 @@ import {
 import { formatMoney, formatNumber, formatPercent, pnlColor } from "@/lib/format";
 import { createClient } from "@/lib/supabase/client";
 import { useLiveQuotes } from "@/lib/useLiveQuotes";
-import { useTimeframe } from "@/lib/useTimeframe";
 import type { Currency, Strategy, Tag, Trade, TradeClose, TradeTag } from "@/lib/types";
 import { AddTradeForm } from "./AddTradeForm";
 import { EditTradeModal } from "./EditTradeModal";
+import { TagEditorModal } from "./TagEditorModal";
 
 type Filter = "open" | "closed";
 
@@ -59,59 +55,51 @@ export function TradesClient({
     setTrades(initialTrades);
   }, [initialTrades]);
 
-  // Long-press (mobile) / right-click (desktop) opens an action menu per trade.
+  // Long-press (mobile) / right-click (desktop) / kebab button opens an action
+  // menu per trade.
   const [menuTrade, setMenuTrade] = useState<Trade | null>(null);
   const [editTrade, setEditTrade] = useState<Trade | null>(null);
-  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const longPressed = useRef(false);
-  // When the menu opens from a long-press, the finger is still down — the
-  // following touchend/click can land on a menu item and "select" it by accident.
-  // We stamp the open time and ignore menu taps that arrive within this window.
-  const menuOpenedAt = useRef(0);
+  const [tagTrade, setTagTrade] = useState<Trade | null>(null);
 
   const open = useMemo(() => trades.filter((t) => !isClosed(t)), [trades]);
   const closed = useMemo(() => trades.filter(isClosed), [trades]);
 
-  // ── Tags — a secondary, behavioral dimension over CLOSED trades. ────────────
-  const tagsById = useMemo(() => new Map(tags.map((t) => [t.id, t] as const)), [tags]);
+  // ── Tags — attachable from the row menu (open AND closed trades). ───────────
+  // Seeded from the server, updated optimistically when the tag editor saves,
+  // then reconciled via router.refresh (same pattern as the trades list).
+  const [links, setLinks] = useState<TradeTag[]>(tradeTags);
+  useEffect(() => {
+    setLinks(tradeTags);
+  }, [tradeTags]);
+
+  // Tags created inside the editor aren't in the server-sent `tags` prop until
+  // the refresh lands — carry them locally so the optimistic update can render.
+  const [extraTags, setExtraTags] = useState<Tag[]>([]);
+  const tagsById = useMemo(
+    () => new Map([...tags, ...extraTags].map((t) => [t.id, t] as const)),
+    [tags, extraTags]
+  );
   const tagsByTrade = useMemo(() => {
     const map: Record<string, Tag[]> = {};
-    for (const tt of tradeTags) {
+    for (const tt of links) {
       const tag = tagsById.get(tt.tag_id);
       if (tag) (map[tt.trade_id] ??= []).push(tag);
     }
     for (const list of Object.values(map)) list.sort((a, b) => a.name.localeCompare(b.name));
     return map;
-  }, [tradeTags, tagsById]);
+  }, [links, tagsById]);
 
-  // Filter the closed list by one tag; its stats panel respects the global
-  // timeframe and feeds the SAME pure computeStats — no new money math.
-  const [tagFilter, setTagFilter] = useState<string>(""); // tag id or ""
-  const [timeframe, setTimeframe] = useTimeframe("year");
-  const closedByTag = useMemo(
-    () =>
-      tagFilter
-        ? closed.filter((t) => (tagsByTrade[t.id] ?? []).some((tag) => tag.id === tagFilter))
-        : closed,
-    [closed, tagFilter, tagsByTrade]
-  );
-  const tagStats = useMemo(
-    () => (tagFilter ? computeStats(filterClosedByTimeframe(closedByTag, timeframe)) : null),
-    [tagFilter, closedByTag, timeframe]
-  );
-
-  // Anchored tag popover for a closed row (small button, mobile-friendly).
+  // Anchored tag popover for a closed row (small button, viewing only).
   const [tagPopover, setTagPopover] = useState<{ tradeId: string; x: number; y: number } | null>(
     null
   );
 
-  const allRows = filter === "open" ? open : closedByTag;
+  const allRows = filter === "open" ? open : closed;
 
-  // Render in pages of 100 so a multi-year journal stays smooth; the counter
-  // resets whenever the visible set changes meaning (filter / tag switch).
+  // Render in pages of 100 so a multi-year journal stays smooth.
   const PAGE = 100;
   const [visibleCount, setVisibleCount] = useState(PAGE);
-  useEffect(() => setVisibleCount(PAGE), [filter, tagFilter]);
+  useEffect(() => setVisibleCount(PAGE), [filter]);
   const rows = allRows.length > visibleCount ? allRows.slice(0, visibleCount) : allRows;
 
   // Partial-close tranches grouped by trade — a partially-closed trade stays in
@@ -127,29 +115,86 @@ export function TradesClient({
   const openSymbols = useMemo(() => open.map((t) => t.symbol), [open]);
   const { quotes } = useLiveQuotes(openSymbols);
 
-  function startPress(t: Trade) {
+  // ── Long-press gesture — Pointer Events, one code path for touch & mouse. ───
+  // The two classic mobile-web failure modes are handled explicitly:
+  //  1. Text selection during the press → rows are user-select:none +
+  //     touch-callout:none (CSS), contextmenu is preventDefault-ed, and any
+  //     selection the OS managed to start is cleared when the menu opens.
+  //  2. "Click-through": the SAME press that opened the menu must not activate
+  //     a menu item under the finger. setPointerCapture keeps the release owned
+  //     by the row; on top of that, a menu item only responds to a FRESH tap —
+  //     one whose pointerdown began after the menu opened — plus a 350ms guard.
+  const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const longPressed = useRef(false);
+  const menuOpenedAt = useRef(0);
+  // Set on pointerdown INSIDE the open menu — the only path that may activate
+  // an item. The ghost click derived from the opening press never sets it.
+  const menuTapStarted = useRef(false);
+  const pressOrigin = useRef<{ id: number; x: number; y: number } | null>(null);
+  const MOVE_TOLERANCE_PX = 10;
+  const LONG_PRESS_MS = 500;
+  const MENU_GUARD_MS = 350;
+
+  /**
+   * `viaLongPress` arms the time guard: only the long-press path can produce a
+   * ghost click (the finger is still down when the menu appears). Opening via
+   * the ⋯ button or right-click happens after the press ended, so an immediate
+   * deliberate tap on an item should not be penalized there.
+   */
+  function openMenu(t: Trade, viaLongPress = false) {
+    menuOpenedAt.current = viaLongPress ? Date.now() : 0;
+    menuTapStarted.current = false;
+    // Clear any selection the OS started despite user-select:none.
+    if (typeof window !== "undefined") window.getSelection()?.removeAllRanges();
+    setMenuTrade(t);
+    if (viaLongPress && typeof navigator !== "undefined" && navigator.vibrate) {
+      navigator.vibrate(15);
+    }
+  }
+
+  function onRowPointerDown(e: React.PointerEvent<HTMLTableRowElement>, t: Trade) {
+    // Right/middle mouse buttons are the contextmenu path, not a press.
+    if (e.pointerType === "mouse" && e.button !== 0) return;
     longPressed.current = false;
+    pressOrigin.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
+    // Own the whole gesture: the eventual pointerup/click targets the ROW even
+    // if the menu has appeared under the finger — no click-through.
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // capture is best-effort (may throw for exotic pointer types)
+    }
     pressTimer.current = setTimeout(() => {
       longPressed.current = true;
-      menuOpenedAt.current = Date.now();
-      // The long press can start a native text selection; clear it so the menu
-      // doesn't open over highlighted text.
-      if (typeof window !== "undefined") window.getSelection()?.removeAllRanges();
-      setMenuTrade(t);
-      if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(15);
-    }, 500);
+      openMenu(t, true);
+    }, LONG_PRESS_MS);
+  }
+
+  function onRowPointerMove(e: React.PointerEvent<HTMLTableRowElement>) {
+    const p = pressOrigin.current;
+    if (!p || e.pointerId !== p.id) return;
+    // Scrolling / dragging must never trigger the menu.
+    if (
+      Math.abs(e.clientX - p.x) > MOVE_TOLERANCE_PX ||
+      Math.abs(e.clientY - p.y) > MOVE_TOLERANCE_PX
+    ) {
+      cancelPress();
+    }
   }
 
   function cancelPress() {
     if (pressTimer.current) clearTimeout(pressTimer.current);
     pressTimer.current = null;
+    pressOrigin.current = null;
   }
 
-  // Run a menu action only if a fresh, deliberate tap (not the lingering touch
-  // from the long-press that opened the menu).
+  // A menu action runs only on a deliberate, separate tap: its pointerdown
+  // must have started after the menu opened (menuTapStarted) and outside the
+  // guard window. The release of the opening long-press satisfies neither.
   function menuAction(fn: () => void) {
     return () => {
-      if (Date.now() - menuOpenedAt.current < 400) return;
+      if (!menuTapStarted.current) return;
+      if (Date.now() - menuOpenedAt.current < MENU_GUARD_MS) return;
       fn();
     };
   }
@@ -162,6 +207,26 @@ export function TradesClient({
       return;
     }
     router.push(`/trades/${t.id}`);
+  }
+
+  // The tag editor saved: reflect the new tag set immediately (optimistic),
+  // then reconcile with the server.
+  function onTagsSaved(tradeId: string, attached: Tag[]) {
+    setExtraTags((prev) => {
+      const known = new Set([...tags, ...prev].map((t) => t.id));
+      const news = attached.filter((t) => !known.has(t.id));
+      return news.length > 0 ? [...prev, ...news] : prev;
+    });
+    setLinks((prev) => [
+      ...prev.filter((l) => l.trade_id !== tradeId),
+      ...attached.map((t) => ({
+        trade_id: tradeId,
+        tag_id: t.id,
+        user_id: t.user_id,
+        created_at: new Date().toISOString(),
+      })),
+    ]);
+    router.refresh();
   }
 
   async function onDelete(t: Trade) {
@@ -230,61 +295,27 @@ export function TradesClient({
         />
       </div>
 
-      <div className="flex flex-wrap items-center gap-3">
-        <div className="inline-flex bg-surface border border-border rounded-lg p-1 text-sm">
-          <button
-            onClick={() => setFilter("open")}
-            className={`px-3 py-1 rounded-md ${filter === "open" ? "bg-surface-2" : "text-muted"}`}
-          >
-            פתוחות ({open.length})
-          </button>
-          <button
-            onClick={() => setFilter("closed")}
-            className={`px-3 py-1 rounded-md ${filter === "closed" ? "bg-surface-2" : "text-muted"}`}
-          >
-            סגורות ({closed.length})
-          </button>
-        </div>
-
-        {/* Tag filter — closed trades only (tags are a lessons-extraction lens). */}
-        {filter === "closed" && tags.length > 0 && (
-          <select
-            value={tagFilter}
-            onChange={(e) => setTagFilter(e.target.value)}
-            className="bg-surface-2 border border-border rounded-md px-3 py-1.5 text-sm outline-none focus:border-accent"
-          >
-            <option value="">כל התגיות</option>
-            {tags.map((t) => (
-              <option key={t.id} value={t.id}>
-                {t.name}
-              </option>
-            ))}
-          </select>
-        )}
+      <div className="inline-flex bg-surface border border-border rounded-lg p-1 text-sm">
+        <button
+          onClick={() => setFilter("open")}
+          className={`px-3 py-1 rounded-md ${filter === "open" ? "bg-surface-2" : "text-muted"}`}
+        >
+          פתוחות ({open.length})
+        </button>
+        <button
+          onClick={() => setFilter("closed")}
+          className={`px-3 py-1 rounded-md ${filter === "closed" ? "bg-surface-2" : "text-muted"}`}
+        >
+          סגורות ({closed.length})
+        </button>
       </div>
 
-      {/* Per-tag scoreboard: the SAME aggregate stats, over the tag-filtered
-          closed set, respecting the global timeframe. */}
-      {filter === "closed" && tagFilter && tagStats && (
-        <div className="space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-muted text-sm">
-              סטטיסטיקה לתגית{" "}
-              <span className="text-text font-medium">
-                {tagsById.get(tagFilter)?.name ?? ""}
-              </span>
-            </p>
-            <TimeframeToggle value={timeframe} onChange={setTimeframe} />
-          </div>
-          <Scoreboard stats={tagStats} />
-        </div>
-      )}
-
       <p className="text-muted text-xs">
-        טיפ: הקשה על עסקה פותחת את הפרטים. לחיצה ארוכה (או קליק ימני) פותחת עריכה ומחיקה.
+        טיפ: הקשה על עסקה פותחת את הפרטים. ⋯ (או לחיצה ארוכה / קליק ימני) פותח עריכה, תגיות
+        ומחיקה.
       </p>
 
-      <div className="bg-surface border border-border rounded-xl overflow-x-auto select-none [-webkit-user-select:none] [-webkit-touch-callout:none]">
+      <div className="bg-surface border border-border rounded-xl overflow-x-auto select-none [-webkit-user-select:none] [-webkit-touch-callout:none] [touch-action:manipulation]">
         <table className="w-full text-sm">
           <thead>
             <tr className="text-muted text-xs uppercase tracking-wide border-b border-border">
@@ -304,19 +335,14 @@ export function TradesClient({
                 {filter === "closed" ? "נטו" : "נטו (חי)"}
               </th>
               <th className="text-start font-medium px-4 py-3">סטאפ</th>
-              {filter === "closed" && <th className="px-2 py-3" aria-label="תגיות" />}
+              <th className="px-2 py-3" aria-label="פעולות" />
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr>
-                <td
-                  colSpan={filter === "closed" ? 11 : 10}
-                  className="px-4 py-8 text-center text-muted"
-                >
-                  {tagFilter
-                    ? "אין עסקאות סגורות עם התגית הזו."
-                    : `אין עסקאות ${filter === "open" ? "פתוחות" : "סגורות"} עדיין.`}
+                <td colSpan={11} className="px-4 py-8 text-center text-muted">
+                  אין עסקאות {filter === "open" ? "פתוחות" : "סגורות"} עדיין.
                 </td>
               </tr>
             )}
@@ -336,14 +362,14 @@ export function TradesClient({
                 <tr
                   key={t.id}
                   onContextMenu={(e) => {
+                    // Suppress the native menu AND the synthetic click behind it.
                     e.preventDefault();
-                    menuOpenedAt.current = Date.now();
-                    setMenuTrade(t);
+                    openMenu(t);
                   }}
-                  onTouchStart={() => startPress(t)}
-                  onTouchEnd={cancelPress}
-                  onTouchMove={cancelPress}
-                  onTouchCancel={cancelPress}
+                  onPointerDown={(e) => onRowPointerDown(e, t)}
+                  onPointerMove={onRowPointerMove}
+                  onPointerUp={cancelPress}
+                  onPointerCancel={cancelPress}
                   onClick={() => openTrade(t)}
                   onClickCapture={(e) => {
                     // Swallow the click that would otherwise fire after a long press.
@@ -390,29 +416,43 @@ export function TradesClient({
                     {net == null ? "—" : formatMoney(net, ccy, { signed: true })}
                   </td>
                   <td className="px-4 py-3 text-muted">{strategyName(t.strategy_id)}</td>
-                  {filter === "closed" && (
-                    <td className="px-2 py-3 text-end">
-                      {(tagsByTrade[t.id]?.length ?? 0) > 0 && (
-                        <button
-                          type="button"
-                          aria-label="הצגת תגיות"
-                          onClick={(e) => {
-                            // The row itself navigates; the tag balloon must not.
-                            e.stopPropagation();
-                            const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-                            setTagPopover((p) =>
-                              p?.tradeId === t.id
-                                ? null
-                                : { tradeId: t.id, x: r.left + r.width / 2, y: r.bottom + 6 }
-                            );
-                          }}
-                          className="text-muted hover:text-text text-xs px-1.5 py-0.5 rounded-md border border-border bg-surface-2/60"
-                        >
-                          🏷 {tagsByTrade[t.id].length}
-                        </button>
-                      )}
-                    </td>
-                  )}
+                  <td className="px-2 py-3 text-end whitespace-nowrap">
+                    {/* View-only tag balloon — closed rows, when tags exist. */}
+                    {filter === "closed" && (tagsByTrade[t.id]?.length ?? 0) > 0 && (
+                      <button
+                        type="button"
+                        aria-label="הצגת תגיות"
+                        onPointerDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          // The row itself navigates; the tag balloon must not.
+                          e.stopPropagation();
+                          const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+                          setTagPopover((p) =>
+                            p?.tradeId === t.id
+                              ? null
+                              : { tradeId: t.id, x: r.left + r.width / 2, y: r.bottom + 6 }
+                          );
+                        }}
+                        className="text-muted hover:text-text text-xs px-1.5 py-0.5 rounded-md border border-border bg-surface-2/60 me-1.5"
+                      >
+                        🏷 {tagsByTrade[t.id].length}
+                      </button>
+                    )}
+                    {/* Always-visible menu affordance — long-press stays as the
+                        secondary gesture, this is the discoverable one. */}
+                    <button
+                      type="button"
+                      aria-label="תפריט פעולות"
+                      onPointerDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openMenu(t);
+                      }}
+                      className="text-muted hover:text-text text-sm px-2 py-0.5 rounded-md hover:bg-surface-2"
+                    >
+                      ⋯
+                    </button>
+                  </td>
                 </tr>
               );
             })}
@@ -461,10 +501,20 @@ export function TradesClient({
         </div>
       )}
 
-      {/* Long-press / right-click action menu. */}
+      {/* Long-press / right-click / ⋯ action menu. The full-screen backdrop
+          swallows the release of the opening press; items respond only to a
+          FRESH tap (pointerdown after the menu opened — see menuAction). */}
       {menuTrade && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50"
+          onPointerDown={() => {
+            menuTapStarted.current = true;
+          }}
+          onKeyDownCapture={() => {
+            // Keyboard activation (Enter/Space on a focused item) is always a
+            // deliberate, fresh interaction.
+            menuTapStarted.current = true;
+          }}
           onClick={menuAction(() => setMenuTrade(null))}
         >
           <div
@@ -484,19 +534,39 @@ export function TradesClient({
               ✏️ עריכת עסקה
             </button>
             <button
+              onClick={menuAction(() => {
+                setTagTrade(menuTrade);
+                setMenuTrade(null);
+              })}
+              className="w-full text-start px-4 py-3 rounded-lg hover:bg-surface-2 text-sm"
+            >
+              🏷 תגיות
+            </button>
+            <button
               onClick={menuAction(() => onDelete(menuTrade))}
               className="w-full text-start px-4 py-3 rounded-lg hover:bg-surface-2 text-sm text-neg"
             >
               🗑️ מחיקת עסקה
             </button>
             <button
-              onClick={() => setMenuTrade(null)}
+              onClick={menuAction(() => setMenuTrade(null))}
               className="w-full text-center px-4 py-3 rounded-lg hover:bg-surface-2 text-sm text-muted mt-1"
             >
               ביטול
             </button>
           </div>
         </div>
+      )}
+
+      {/* Tag editor — attach/remove tags on any trade, open or closed. */}
+      {tagTrade && (
+        <TagEditorModal
+          trade={tagTrade}
+          allTags={[...tags, ...extraTags]}
+          initialTagNames={(tagsByTrade[tagTrade.id] ?? []).map((t) => t.name)}
+          onClose={() => setTagTrade(null)}
+          onSaved={onTagsSaved}
+        />
       )}
 
       {editTrade && (
