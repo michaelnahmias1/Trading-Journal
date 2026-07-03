@@ -144,7 +144,45 @@ First-load JS: dashboard **212 kB → 109 kB**, setups **210 kB → 107 kB** (Re
 
 1 ✓ `calculations.ts` still pure (string building only; no I/O/Date.now) · 2 ✓ money precedence untouched (closed-trade formulas byte-identical; H2 touches only the *unrealized* friction estimate) · 3 ✓ broker model intact — short exposure is display-only, tested to never enter the total · 4 ✓ `sw.js` untouched · 5 ✓ no `useAutoRefresh`, no mount-time trades refetch (smoke test still green) · 6 ✓ symbols uppercased in the new history route/chart · 7 ✓ FX claim-release preserved (loser wait added *before* the last-resort fetch) · 8 ✓ no fabricated data anywhere new (chart shows "אין נתונים") · 9 ✓ history fetched server-side only · 10 ✓ RLS on both new tables; FX still display-only.
 
-## 5. Manual test checklist (for the human)
+## 5. Round 2 — fixes from real-world usage
+
+Final state: `npm test` → **52/52 green** · `npm run build` → clean.
+
+### Fix 1 — Attach tags from the row menu
+The row action menu (long-press / right-click / ⋯) gained a **תגיות** item opening `TagEditorModal` — the same chips input (autocomplete + create-on-type, case-insensitive dedupe) over the existing `tags`/`trade_tags` schema. Works for **open and closed** trades. Saves are optimistic (local link + newly-created-tag state) then reconciled with `router.refresh()`. The closed-row 🏷 balloon stays view-only.
+
+### Fix 2 — Long-press reliability (the approach taken)
+Rewritten on the **Pointer Events API** — one code path for touch and mouse:
+- `pointerdown` starts a 500 ms timer and calls `setPointerCapture` on the row, so the gesture (including its eventual release) stays owned by the row; `pointermove` beyond 10 px or `pointerup`/`pointercancel` cancels it — scrolling can never open the menu.
+- Text selection: rows keep `user-select:none` + `-webkit-touch-callout:none` + `touch-action:manipulation`; `contextmenu` is `preventDefault()`-ed; any selection the OS started anyway is cleared when the menu opens.
+- **Click-through is killed by construction, not just by timing:** (a) pointer capture makes the opening press's release target the row, not the menu item that appeared under the finger; (b) menu items only respond to a **fresh tap** — a `pointerdown` that began *after* the menu opened (tracked via a backdrop `onPointerDown` flag, reset on open); (c) a 350 ms guard applies additionally to long-press opens. Opening via the ⋯ button or right-click doesn't arm the time guard (no finger is down).
+- An always-visible **⋯ kebab** button on each row is the discoverable primary affordance; long-press remains as the secondary gesture.
+
+### Fix 3 — Tag analytics moved to Setups
+Trades keeps only the view-only balloon. Setups gained a "לפי תגית" section: tag select → `Scoreboard` + equity curve over `filterClosedByTimeframe(tagged, timeframe)` → `computeStats` — the same pure pipeline as the per-setup block, no new money math.
+
+### Fix 4 — Chart "אין נתונים" root cause & fix
+**Observed:** from this sandbox, direct calls to both `query1.finance.yahoo.com` and `stooq.com` return the sandbox proxy's own 403 ("Host not in allowlist") — the true upstream statuses could **not** be observed from here, and the deployed route requires an authenticated session. The diagnosis below is from code inspection + the providers' documented behavior; it matches the reported symptom exactly.
+**Root cause:** the route led with the bare Yahoo v8 chart endpoint — unofficial, cookie+crumb-gated, and known to 401/429 datacenter IPs (Vercel serverless). Every request therefore fell to Stooq, and with **no caching** each chart open re-hit Stooq until its daily quota returned an HTTP-200 soft-failure text body → both sources "failed" → "אין נתונים" on every trade.
+**Fix (cache-first pipeline):**
+- `/api/history` checks `app_cache` (`hist_SYMBOL|from|to`) **before any network call**. Closed-trade windows are immutable → cached forever after one successful fetch; open-trade windows: 15-min TTL, stale-served if both sources fail (stale real data beats an error). Browser `Cache-Control` (7 d immutable / 5 min) makes re-opening a trade instant.
+- **Stooq is now primary** (keyless, datacenter-friendly): daily CSV, lowercase+`.us` mapping (the only lowercase spot — UPPERCASE everywhere else), soft-failure bodies detected ("Exceeded the daily hits limit", "No data"/"brak danych", non-CSV) and treated as failures that fall through.
+- **Yahoo is secondary**, now with a proper `fc.yahoo.com` cookie + `getcrumb` handshake (memoized 30 min per instance, invalidated on 401/403/429).
+- Unit tests cover the CSV parse, symbol mapping, soft-fail fallthrough, and the both-fail path. The 10-sessions-each-side window logic is unchanged (already unit-tested).
+- **Escalation option (not implemented):** if Stooq's quota still bites in practice, wire a keyed free daily-OHLC provider (e.g. Twelve Data, ~800 req/day free) behind an env var following the existing provider pattern.
+
+### Fix 5 — Dashboard order
+Portfolio panel → tax line → scoreboard → **allocation donut** → equity curve. Donut internals untouched.
+
+### Round-2 manual test checklist
+1. **Mobile long-press** on a row: no text selection while holding; menu opens with a haptic tick; releasing the finger over a menu item does NOT activate it; a second, deliberate tap does. Scrolling with a finger that started on a row never opens the menu.
+2. **⋯ button** opens the same menu with a single tap; Edit / תגיות / Delete / Cancel all work.
+3. **Attach tags:** long-press → תגיות → type "FOMO" → Enter → save. The chip shows immediately in the closed-row 🏷 balloon (closed trades) and survives a reload. Works on an open trade too.
+4. **Setups screen:** "לפי תגית" section lists your tags; picking one shows its scoreboard + curve and follows the timeframe toggle. No tag UI remains on the Trades screen besides the balloon.
+5. **Chart:** open trades on 2–3 symbols (e.g. AAPL, MSFT, TSLA) on the deployed site — black bars on white render with entry/exit arrows and price lines; re-opening the same trade is instant (no new /api/history network call; check DevTools). An unknown symbol shows "אין נתונים".
+6. **Donut** sits directly above the equity curve at the bottom of the dashboard.
+
+## 6. Manual test checklist — round 1 (for the human)
 
 1. **Dashboard**: donut shows Cash/Long(/Short) with sane percentages; hover shows $ and ₪; with no open positions → 100% cash; portfolio total unchanged vs before.
 2. **Tags — create**: add a trade with a new tag typed into the form (Enter commits a chip); the tag appears in Settings → תגיות and autocompletes next time.
