@@ -97,11 +97,31 @@ export function useLiveQuotes(
       }
     }
 
-    pull();
-    const id = setInterval(pull, intervalMs);
+    // Poll only while the tab is visible: a backgrounded tab kept hitting
+    // /api/fx + /api/quote every 30s for nothing. On return to the foreground
+    // we pull immediately, so the numbers are fresh the moment the user looks.
+    let id: ReturnType<typeof setInterval> | null = null;
+    function start() {
+      if (id != null) return;
+      pull();
+      id = setInterval(pull, intervalMs);
+    }
+    function stop() {
+      if (id != null) {
+        clearInterval(id);
+        id = null;
+      }
+    }
+    function onVisibility() {
+      if (document.hidden) stop();
+      else start();
+    }
+    onVisibility();
+    document.addEventListener("visibilitychange", onVisibility);
     return () => {
       alive = false;
-      clearInterval(id);
+      stop();
+      document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [key, intervalMs]);
 

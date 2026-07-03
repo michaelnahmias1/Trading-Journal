@@ -105,7 +105,14 @@ export function TradesClient({
     null
   );
 
-  const rows = filter === "open" ? open : closedByTag;
+  const allRows = filter === "open" ? open : closedByTag;
+
+  // Render in pages of 100 so a multi-year journal stays smooth; the counter
+  // resets whenever the visible set changes meaning (filter / tag switch).
+  const PAGE = 100;
+  const [visibleCount, setVisibleCount] = useState(PAGE);
+  useEffect(() => setVisibleCount(PAGE), [filter, tagFilter]);
+  const rows = allRows.length > visibleCount ? allRows.slice(0, visibleCount) : allRows;
 
   // Partial-close tranches grouped by trade — a partially-closed trade stays in
   // the OPEN list; only its remaining quantity shrinks.
@@ -411,6 +418,15 @@ export function TradesClient({
             })}
           </tbody>
         </table>
+        {allRows.length > visibleCount && (
+          <button
+            type="button"
+            onClick={() => setVisibleCount((n) => n + PAGE)}
+            className="w-full py-3 text-sm text-accent hover:bg-surface-2/50 border-t border-border"
+          >
+            הצגת עוד ({allRows.length - visibleCount} נוספות)
+          </button>
+        )}
       </div>
 
       {/* Tag balloon for a closed row: transparent backdrop closes it, the

@@ -1,12 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useMemo, useState } from "react";
-import { EquityCurveChart } from "@/components/EquityCurveChart";
 import { Scoreboard } from "@/components/Scoreboard";
 import { TimeframeToggle } from "@/components/TimeframeToggle";
 import { computeStats, equityCurve, filterClosedByTimeframe } from "@/lib/calculations";
 import { useTimeframe } from "@/lib/useTimeframe";
 import type { Strategy, Trade } from "@/lib/types";
+
+// Code-split Recharts off this route's first load (same as the dashboard);
+// the placeholder matches the chart's final height so nothing shifts.
+const EquityCurveChart = dynamic(
+  () => import("@/components/EquityCurveChart").then((m) => m.EquityCurveChart),
+  { ssr: false, loading: () => <div className="h-64 animate-pulse rounded-lg bg-surface-2/50" /> }
+);
 
 const UNASSIGNED = "__unassigned__";
 
