@@ -182,7 +182,63 @@ Portfolio panel → tax line → scoreboard → **allocation donut** → equity 
 5. **Chart:** open trades on 2–3 symbols (e.g. AAPL, MSFT, TSLA) on the deployed site — black bars on white render with entry/exit arrows and price lines; re-opening the same trade is instant (no new /api/history network call; check DevTools). An unknown symbol shows "אין נתונים".
 6. **Donut** sits directly above the equity curve at the bottom of the dashboard.
 
-## 6. Manual test checklist — round 1 (for the human)
+## 6. Round 3 — the same three bugs, fixed structurally
+
+Final state: `npm test` → **55/55 green** · `npm run build` → clean.
+
+### Chart "אין נתונים" — root cause finally OBSERVED, not inferred
+Production evidence (queried the live Supabase): `app_cache` contained **zero
+`hist_` rows** while the `fx_usd_ils` row (same table, same write pattern) was
+fresh — i.e. `/api/history` **never once** fetched successfully in production,
+despite the round-2 rewrite. Conclusion: BOTH keyless sources are dead from
+shared serverless egress IPs — Stooq's per-IP daily quota is permanently
+exhausted by every other app on the same IP, and Yahoo blocks datacenter IPs
+even with the cookie+crumb handshake. No keyless source can fix this.
+**Fix:** official keyed provider — **Twelve Data** (`TWELVEDATA_API_KEY`,
+free ~800 req/day) as PRIMARY; behind the immutable cache each closed trade
+costs one request ever. Stooq/Yahoo remain as fallbacks (Yahoo now also tries
+bare when the handshake is blocked). Failures now propagate the real source
+error to the UI (small LTR detail line under "אין נתונים") plus a **נסה שוב**
+retry button. Entry/exit arrows shrunk to size 1 per spec ("חץ קטן").
+**Action required once:** create a free key at twelvedata.com and set
+`TWELVEDATA_API_KEY` in Vercel env, then redeploy.
+
+### Long-press — ghost interactions killed by construction
+Round 2 tried to out-guard the ghost click (fresh-tap tracking + 350ms
+window); the guards themselves made items ignore fast legitimate taps ("needs
+extra clicks") and the Android `contextmenu` path raced the timer and reset
+the guard. Round 3 removes the whole guard system: the dwell only **arms** the
+gesture (haptic tick at 500ms); the menu **opens on pointerup/pointercancel**,
+30ms after the browser dispatched the press's tail click (swallowed by the
+row). A finger can never be resting on a menu that doesn't exist yet, so menu
+items are plain buttons — first tap acts. `contextmenu` is preventDefault-ed
+always and opens the menu only for real mouse right-clicks (a touch press in
+flight is left to the pointer path). Text selection is now impossible at the
+root: `globals.css` sets `user-select:none` + `-webkit-touch-callout:none` on
+`html, body` (inputs/textareas opt back in) — the app chrome is tap-first.
+
+### Tag picker covering the save button
+`TagInput`'s suggestion list was an `absolute` overlay dropping over whatever
+sat under the input — in `TagEditorModal` that's the שמירה button. Rewritten
+IN-FLOW: existing tags render as one-tap "+ name" chips below the input
+(pushing the button down, never covering it), and a visible **+ הוסף** button
+commits typed text (no reliance on the mobile Enter key). Tapping chips keeps
+the input focused so several tags go in without the keyboard bouncing. The
+modal got `max-h-[85dvh] overflow-y-auto` so short screens/keyboards scroll.
+
+### Round-3 manual test checklist
+1. **Chart**: after setting `TWELVEDATA_API_KEY` and redeploying, open any
+   trade → black bars on white, small green כניסה arrow, red יציאה arrow.
+   Re-opening is instant (cache). Without the key you now see WHICH source
+   failed and why under "אין נתונים", plus a working "נסה שוב".
+2. **Long-press** a row: hold ~0.5s (tick vibration on Android), lift → menu
+   opens. No text selection anywhere, nothing gets clicked by the opening
+   press, and every menu item responds to its FIRST tap. Scrolling never opens
+   the menu; row tap still navigates; ⋯ and right-click still work.
+3. **Tags**: row menu → תגיות → existing tags are tappable "+ chips", typing
+   shows a "+ הוסף" button, and the שמירה button is always visible below.
+
+## 7. Manual test checklist — round 1 (for the human)
 
 1. **Dashboard**: donut shows Cash/Long(/Short) with sane percentages; hover shows $ and ₪; with no open positions → 100% cash; portfolio total unchanged vs before.
 2. **Tags — create**: add a trade with a new tag typed into the form (Enter commits a chip); the tag appears in Settings → תגיות and autocompletes next time.
