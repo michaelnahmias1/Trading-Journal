@@ -39,12 +39,17 @@ aggregate only, never per-trade.
 
 - **Next.js** (App Router, TypeScript) — deploy on Vercel (Hobby tier)
 - **Supabase** — Postgres, Auth (email + password), Storage, Row-Level Security
-- **Recharts** for the equity curve
+- **Recharts** (equity curve + allocation donut, lazy-loaded) and
+  **TradingView Lightweight Charts v5** (per-trade daily chart, lazy-loaded)
 - **Vitest** for the calculations tests
-- Market data behind a swappable interface: **Finnhub** (quotes) + a **separate**
-  FX API (exchangerate.host). Until keys are set, deterministic **mock** values are
-  served. All external calls go through server-side route handlers — keys never
-  reach the browser.
+- Market data behind a swappable interface: **Finnhub** (quotes, key configured
+  in production) + a **separate** FX API (exchangerate.host, ≤3 calls/day via a
+  shared DB cache). A keyless Yahoo/Stooq/Frankfurter fallback acts as a safety
+  net, and Yahoo/Stooq also serve the daily history for the trade chart.
+  **There are no mock prices** — when a source is unavailable the UI says
+  "אין נתונים"; values are never invented. All external calls go through
+  server-side route handlers (`/api/quote`, `/api/fx`, `/api/history`) — keys
+  never reach the browser.
 
 ## Getting started
 
@@ -57,10 +62,11 @@ npm install
 ### 2. Create a Supabase project
 
 1. Create a project at [supabase.com](https://supabase.com).
-2. Run the migration in **SQL Editor**: paste the contents of
-   `supabase/migrations/0001_init.sql` and run it. This creates the
-   `profiles`, `strategies`, and `trades` tables, the RLS policies, and a trigger
-   that auto-creates a profile row on signup.
+2. Run the migrations in **SQL Editor**, in order: paste each file under
+   `supabase/migrations/` (0001 → 0005) and run it. Together they create the
+   `profiles`, `strategies`, `trades`, `trade_closes`, `tags`, `trade_tags`
+   and `app_cache` tables, all RLS policies, the partial-close RPC, and a
+   trigger that auto-creates a profile row on signup.
 3. (Optional) Under **Authentication → Providers → Email**, disable
    "Confirm email" for the smoothest single-user signup.
 
@@ -74,8 +80,10 @@ Fill in:
 
 - `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_ANON_KEY` — from Supabase
   **Settings → API**.
-- `FINNHUB_API_KEY` and `EXCHANGERATE_API_KEY` — optional. Leave blank to use mock
-  prices/FX; the whole app still runs end-to-end.
+- `FINNHUB_API_KEY` and `EXCHANGERATE_API_KEY` — configured in production. If a
+  key is missing the app falls back to the keyless Yahoo/Stooq/Frankfurter
+  sources (real data, possibly delayed); **there are no mock prices** — an
+  unreachable source shows "אין נתונים".
 
 ### 4. Run
 
@@ -102,19 +110,23 @@ src/
   lib/
     calculations.ts        # the pure heart — all P&L / tax / R / FX math
     calculations.test.ts   # unit tests (tax shield, gross-vs-net, portfolio…)
+    chartWindow.ts         # pure session-window trimming for the trade chart
+    tags.ts                # tag normalization + trade↔tag reconciliation
     types.ts               # domain types
     format.ts              # money / percent formatting
     data.ts                # server-side Supabase queries (RLS-scoped)
     supabase/              # browser + server clients, session middleware
-    market/                # PriceProvider / FxProvider interface + mock + live
-  components/              # TimeframeToggle, Scoreboard, EquityCurveChart, …
+    market/                # PriceProvider / FxProvider interface + live sources
+  components/              # Scoreboard, EquityCurveChart, AllocationDonut,
+                           # TradeChart, TagInput, …
   app/
     login/                 # email + password auth
     (app)/
-      dashboard/           # portfolio, tax line, scoreboard, equity curve
-      trades/              # fast add-trade form + filterable list + detail
+      dashboard/           # portfolio, allocation donut, tax line, scoreboard
+      trades/              # fast add-trade form + list (tags, filters) + detail
       setups/              # aggregate verdict + per-setup diagnostic
-      settings/            # capital, default commission, setups CRUD
-    api/quote, api/fx      # server-side market data (keys never hit the browser)
-supabase/migrations/       # SQL schema + RLS
+      settings/            # capital, default commission, setups + tags CRUD
+    api/quote, api/fx,     # server-side market data (keys never hit the
+    api/history            # browser); history feeds the per-trade chart
+supabase/migrations/       # SQL schema + RLS (0001…0005)
 ```

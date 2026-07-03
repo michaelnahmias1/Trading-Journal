@@ -110,4 +110,48 @@ First-load JS: dashboard 212 kB, setups 210 kB (static Recharts import), trades 
 
 ---
 
-*(Phase 2 note — "What changed and why" + manual test checklist is appended after implementation.)*
+## 4. Phase 2 — What changed and why
+
+Final state: `npm test` → **49/49 green** (was 36) · `npm run build` → clean.
+First-load JS: dashboard **212 kB → 109 kB**, setups **210 kB → 107 kB** (Recharts code-split); trades 178 kB, trade detail 179 kB (lightweight-charts loads only there, on demand).
+
+### Bug fixes (each in its own commit with rationale)
+
+| Finding | Fix |
+|---|---|
+| **H1** timeframe boundary timezone bug | `filterClosedByTimeframe` compares zero-padded calendar **date strings**; Jan-1 exits stay in the Year (tax) window in every timezone. New boundary tests (year/quarter/month). |
+| **H2** partial-close entry-commission double count | New pure `remainingRoundTripCommission` (pro-rata remaining entry share + one exit); used by the portfolio breakdown, trade detail and trades list live net. Reduces to `2 × per-side` when nothing was closed — no change for the normal case. Tested. |
+| **M1** FX cold-cache stampede | `/api/fx` claim losers with no usable cache wait 1.5 s and re-read before making their own provider call; the self-healing direct fetch remains as last resort, and the claim-release-on-failure behavior is untouched. |
+| **M2** misleading missing-quotes copy | PortfolioPanel now says the positions are included at entry cost (they were never dropped). |
+| **M6** unbounded quote fan-out | `/api/quote` caps at 50 symbols per request. |
+| **(new)** anon could reach `close_trade_partial` RPC | Supabase default privileges grant EXECUTE to `anon` explicitly, so 0003's `revoke from public` didn't block it (the RPC still failed on `auth.uid()`, but was reachable). Migration `0005` revokes anon EXECUTE, locks trigger functions, pins `set_updated_at` search_path. **Applied to the live project.** |
+| **L1** stale docs | README / `.env.example` / `market/types.ts` no longer claim mock prices exist; keys documented as configured, fallbacks as a safety net. |
+
+### Features
+
+1. **Allocation donut** (`AllocationDonut`, dashboard): Cash / Invested-long / Short-exposure by **entry cost basis**, sourced from the same `portfolioValue` decomposition as the panel (new display-only `shortExposureUsd/Ils` fields — never added to the total; unit-tested). Percentages on an FX-combined basis; per-slice USD+ILS on hover; zero slices dropped; all-cash, negative-cash, and FX-unavailable-with-mixed-currencies cases show explicit text instead of invented numbers. Slice palette CVD/contrast-validated against the dark surface.
+2. **Trade tags** (migration `0004`, applied to the live project): `tags` (unique per user, case-insensitive) + `trade_tags` join, RLS owner-scoped with FK-ownership checks; cascade cleanup. Chips `TagInput` with autocomplete in add/edit forms (optional — fast path untouched); tag-count balloon on closed rows only (row tap/long-press unaffected); tag filter + per-tag Scoreboard via the existing `filterClosedByTimeframe` + `computeStats` respecting the global timeframe; tags CRUD in settings (rename/delete-with-confirm).
+3. **Per-trade chart** (`TradeChart` + `/api/history`): lightweight-charts **v5** `BarSeries`, black bars on white, near-invisible grid, attribution logo visible; markers via `createSeriesMarkers` — buy = green up-arrow `belowBar`, sell = red down-arrow `aboveBar` (correct for shorts too), smaller markers for partial closes, dashed price lines at exact avg entry/exit; window = 10 trading sessions around the trade via pure, tested `trimToSessions`; Yahoo daily history with Stooq CSV as second real source; closed windows cache hard, open ones 5 min; failure → "אין נתונים". *Note: this sandbox's egress allowlist blocks both market hosts, so the source was verified against documented shapes and the production-proven quote patterns rather than live calls.*
+
+### Performance
+
+- Recharts code-split on dashboard **and** setups (measured above); lightweight-charts dynamic on trade detail only.
+- Quote/FX polling pauses when the tab is hidden, resumes with an immediate pull on focus.
+- Trades table renders in pages of 100 with a "show more" footer.
+- Verified unchanged: parallel `Promise.all` server fetches, nav prefetch, optimistic-update + `router.refresh()` pattern, SW network-only for HTML/RSC, `staleTimes`.
+
+### INVARIANTS re-verified
+
+1 ✓ `calculations.ts` still pure (string building only; no I/O/Date.now) · 2 ✓ money precedence untouched (closed-trade formulas byte-identical; H2 touches only the *unrealized* friction estimate) · 3 ✓ broker model intact — short exposure is display-only, tested to never enter the total · 4 ✓ `sw.js` untouched · 5 ✓ no `useAutoRefresh`, no mount-time trades refetch (smoke test still green) · 6 ✓ symbols uppercased in the new history route/chart · 7 ✓ FX claim-release preserved (loser wait added *before* the last-resort fetch) · 8 ✓ no fabricated data anywhere new (chart shows "אין נתונים") · 9 ✓ history fetched server-side only · 10 ✓ RLS on both new tables; FX still display-only.
+
+## 5. Manual test checklist (for the human)
+
+1. **Dashboard**: donut shows Cash/Long(/Short) with sane percentages; hover shows $ and ₪; with no open positions → 100% cash; portfolio total unchanged vs before.
+2. **Tags — create**: add a trade with a new tag typed into the form (Enter commits a chip); the tag appears in Settings → תגיות and autocompletes next time.
+3. **Tags — list**: close a trade, confirm the 🏷 button appears on its row and the balloon lists its tags; open trades show no button; long-press edit/delete still works.
+4. **Tags — stats**: on "סגורות", pick a tag in the dropdown → scoreboard shows that tag's stats and follows the timeframe toggle; "כל התגיות" clears it.
+5. **Tags — manage**: rename a tag in settings (reflects on trades); delete one (confirm dialog; removed from trades).
+6. **Chart**: open a closed trade → black OHLC bars on white, green entry arrow below its bar, red exit arrow above (reversed for a short), dashed lines at entry/exit prices, ~10 sessions padding each side, TradingView logo visible. A trade on an unknown symbol shows "אין נתונים". An open trade shows entry arrow through today.
+7. **Partial closes**: a scaled-out trade shows small "מימוש" markers on the tranche dates.
+8. **FX/quotes**: background the tab ≥1 min — no /api/quote calls in the network log; foreground → immediate refresh.
+9. **PWA**: navigation between screens is instant; no refresh loops; installed app still loads fresh HTML after this deploy.

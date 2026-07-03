@@ -4,8 +4,10 @@
 //   • FxProvider    — USD/ILS, on a dedicated FX API, isolated so the
 //                     dual-currency portfolio never depends on the equity feed.
 //
-// Everything behind this interface is swappable. Until API keys are supplied a
-// deterministic mock implementation is used. These run SERVER-SIDE ONLY.
+// Everything behind this interface is swappable. There is NO mock: without
+// keys the keyless Yahoo/Stooq/Frankfurter sources serve real (possibly
+// delayed) data, and an unreachable source surfaces as "no data" — a price is
+// never invented. These run SERVER-SIDE ONLY.
 
 export interface PriceProvider {
   /** Current price for a symbol, in the symbol's native currency. */
