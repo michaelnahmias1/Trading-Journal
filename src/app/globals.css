@@ -43,6 +43,23 @@ body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Root fix for long-press-selects-text: the app is tap-first, so NOTHING in
+   the chrome is text-selectable — a long-press can only ever be a gesture.
+   Typing/editing surfaces opt back in below. */
+html,
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+input,
+textarea,
+[contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Interactive elements respond immediately and never get text-selected. */
 button,
 a,

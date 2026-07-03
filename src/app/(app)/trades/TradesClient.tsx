@@ -116,69 +116,62 @@ export function TradesClient({
   const { quotes } = useLiveQuotes(openSymbols);
 
   // ── Long-press gesture — Pointer Events, one code path for touch & mouse. ───
-  // The two classic mobile-web failure modes are handled explicitly:
-  //  1. Text selection during the press → rows are user-select:none +
-  //     touch-callout:none (CSS), contextmenu is preventDefault-ed, and any
-  //     selection the OS managed to start is cleared when the menu opens.
-  //  2. "Click-through": the SAME press that opened the menu must not activate
-  //     a menu item under the finger. setPointerCapture keeps the release owned
-  //     by the row; on top of that, a menu item only responds to a FRESH tap —
-  //     one whose pointerdown began after the menu opened — plus a 350ms guard.
+  // THE root fix for both recurring failure modes is structural: the menu is
+  // opened only when NO finger can be resting on it —
+  //   • long-press: the dwell (500ms still) only ARMS it (with a haptic tick);
+  //     the menu opens on pointerup/pointercancel, a beat AFTER the browser
+  //     dispatched the gesture's tail click (which the row swallows). The press
+  //     that opened the menu therefore cannot select, click, or "press" any
+  //     menu item — there is no menu under the finger, ever.
+  //   • Android fires contextmenu mid-hold: it's preventDefault-ed and the
+  //     pointercancel that follows opens the menu; real mouse right-clicks
+  //     (no touch press in flight) open it directly.
+  // Because no ghost interaction can reach the menu, its items are plain
+  // buttons — one tap acts immediately, no guard windows, no double taps.
+  // Text selection is killed globally in globals.css (user-select: none on the
+  // app chrome; inputs stay selectable).
   const pressTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const longPressed = useRef(false);
-  const menuOpenedAt = useRef(0);
-  // Set on pointerdown INSIDE the open menu — the only path that may activate
-  // an item. The ghost click derived from the opening press never sets it.
-  const menuTapStarted = useRef(false);
-  const pressOrigin = useRef<{ id: number; x: number; y: number } | null>(null);
+  const pressOrigin = useRef<{ id: number; x: number; y: number; type: string } | null>(null);
   const MOVE_TOLERANCE_PX = 10;
   const LONG_PRESS_MS = 500;
-  const MENU_GUARD_MS = 350;
+  const MENU_OPEN_DELAY_MS = 30; // lets the tail click land (and be swallowed) first
 
-  /**
-   * `viaLongPress` arms the time guard: only the long-press path can produce a
-   * ghost click (the finger is still down when the menu appears). Opening via
-   * the ⋯ button or right-click happens after the press ended, so an immediate
-   * deliberate tap on an item should not be penalized there.
-   */
-  function openMenu(t: Trade, viaLongPress = false) {
-    menuOpenedAt.current = viaLongPress ? Date.now() : 0;
-    menuTapStarted.current = false;
+  function openMenu(t: Trade) {
     // Clear any selection the OS started despite user-select:none.
     if (typeof window !== "undefined") window.getSelection()?.removeAllRanges();
     setMenuTrade(t);
-    if (viaLongPress && typeof navigator !== "undefined" && navigator.vibrate) {
-      navigator.vibrate(15);
-    }
   }
 
-  function onRowPointerDown(e: React.PointerEvent<HTMLTableRowElement>, t: Trade) {
+  function onRowPointerDown(e: React.PointerEvent<HTMLTableRowElement>) {
     // Right/middle mouse buttons are the contextmenu path, not a press.
     if (e.pointerType === "mouse" && e.button !== 0) return;
     longPressed.current = false;
-    pressOrigin.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    // Own the whole gesture: the eventual pointerup/click targets the ROW even
-    // if the menu has appeared under the finger — no click-through.
+    pressOrigin.current = { id: e.pointerId, x: e.clientX, y: e.clientY, type: e.pointerType };
+    // Keep the gesture's moves/up delivered to the row even if the pointer
+    // drifts slightly off it.
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // capture is best-effort (may throw for exotic pointer types)
     }
     pressTimer.current = setTimeout(() => {
+      // Arm only — the menu opens when the press ENDS (see onRowPointerEnd).
       longPressed.current = true;
-      openMenu(t, true);
+      if (typeof navigator !== "undefined" && navigator.vibrate) navigator.vibrate(15);
     }, LONG_PRESS_MS);
   }
 
   function onRowPointerMove(e: React.PointerEvent<HTMLTableRowElement>) {
     const p = pressOrigin.current;
     if (!p || e.pointerId !== p.id) return;
-    // Scrolling / dragging must never trigger the menu.
+    // Scrolling / dragging must never trigger the menu — even after the dwell.
     if (
       Math.abs(e.clientX - p.x) > MOVE_TOLERANCE_PX ||
       Math.abs(e.clientY - p.y) > MOVE_TOLERANCE_PX
     ) {
       cancelPress();
+      longPressed.current = false;
     }
   }
 
@@ -188,15 +181,17 @@ export function TradesClient({
     pressOrigin.current = null;
   }
 
-  // A menu action runs only on a deliberate, separate tap: its pointerdown
-  // must have started after the menu opened (menuTapStarted) and outside the
-  // guard window. The release of the opening long-press satisfies neither.
-  function menuAction(fn: () => void) {
-    return () => {
-      if (!menuTapStarted.current) return;
-      if (Date.now() - menuOpenedAt.current < MENU_GUARD_MS) return;
-      fn();
-    };
+  /** pointerup AND pointercancel: where an armed long-press actually opens. */
+  function onRowPointerEnd(e: React.PointerEvent<HTMLTableRowElement>, t: Trade) {
+    const p = pressOrigin.current;
+    cancelPress();
+    if (!p || e.pointerId !== p.id) return;
+    if (longPressed.current) {
+      // After pointerup the browser dispatches the press's click synchronously;
+      // opening on a micro-delay guarantees the menu mounts strictly after that
+      // click was dispatched (and swallowed by the row's onClickCapture).
+      setTimeout(() => openMenu(t), MENU_OPEN_DELAY_MS);
+    }
   }
 
   function openTrade(t: Trade) {
@@ -362,14 +357,18 @@ export function TradesClient({
                 <tr
                   key={t.id}
                   onContextMenu={(e) => {
-                    // Suppress the native menu AND the synthetic click behind it.
+                    // Always suppress the native menu. A TOUCH long-press also
+                    // fires contextmenu (Android) — that path is handled by the
+                    // pointer timer, so only real mouse right-clicks open here.
                     e.preventDefault();
-                    openMenu(t);
+                    if (!pressOrigin.current || pressOrigin.current.type === "mouse") {
+                      openMenu(t);
+                    }
                   }}
-                  onPointerDown={(e) => onRowPointerDown(e, t)}
+                  onPointerDown={onRowPointerDown}
                   onPointerMove={onRowPointerMove}
-                  onPointerUp={cancelPress}
-                  onPointerCancel={cancelPress}
+                  onPointerUp={(e) => onRowPointerEnd(e, t)}
+                  onPointerCancel={(e) => onRowPointerEnd(e, t)}
                   onClick={() => openTrade(t)}
                   onClickCapture={(e) => {
                     // Swallow the click that would otherwise fire after a long press.
@@ -501,21 +500,13 @@ export function TradesClient({
         </div>
       )}
 
-      {/* Long-press / right-click / ⋯ action menu. The full-screen backdrop
-          swallows the release of the opening press; items respond only to a
-          FRESH tap (pointerdown after the menu opened — see menuAction). */}
+      {/* Long-press / right-click / ⋯ action menu. It mounts only after the
+          opening press has fully ended (see onRowPointerEnd), so items are
+          plain buttons — the first tap acts, nothing needs a second press. */}
       {menuTrade && (
         <div
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/50"
-          onPointerDown={() => {
-            menuTapStarted.current = true;
-          }}
-          onKeyDownCapture={() => {
-            // Keyboard activation (Enter/Space on a focused item) is always a
-            // deliberate, fresh interaction.
-            menuTapStarted.current = true;
-          }}
-          onClick={menuAction(() => setMenuTrade(null))}
+          onClick={() => setMenuTrade(null)}
         >
           <div
             className="bg-surface border border-border rounded-t-2xl sm:rounded-2xl w-full sm:max-w-sm p-2"
@@ -525,31 +516,31 @@ export function TradesClient({
               {menuTrade.symbol} · {menuTrade.direction === "long" ? "לונג" : "שורט"}
             </div>
             <button
-              onClick={menuAction(() => {
+              onClick={() => {
                 setEditTrade(menuTrade);
                 setMenuTrade(null);
-              })}
+              }}
               className="w-full text-start px-4 py-3 rounded-lg hover:bg-surface-2 text-sm"
             >
               ✏️ עריכת עסקה
             </button>
             <button
-              onClick={menuAction(() => {
+              onClick={() => {
                 setTagTrade(menuTrade);
                 setMenuTrade(null);
-              })}
+              }}
               className="w-full text-start px-4 py-3 rounded-lg hover:bg-surface-2 text-sm"
             >
               🏷 תגיות
             </button>
             <button
-              onClick={menuAction(() => onDelete(menuTrade))}
+              onClick={() => onDelete(menuTrade)}
               className="w-full text-start px-4 py-3 rounded-lg hover:bg-surface-2 text-sm text-neg"
             >
               🗑️ מחיקת עסקה
             </button>
             <button
-              onClick={menuAction(() => setMenuTrade(null))}
+              onClick={() => setMenuTrade(null)}
               className="w-full text-center px-4 py-3 rounded-lg hover:bg-surface-2 text-sm text-muted mt-1"
             >
               ביטול
