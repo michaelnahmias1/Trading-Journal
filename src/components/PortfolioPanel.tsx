@@ -99,7 +99,8 @@ export function PortfolioPanel({
       )}
       {missingSymbols.length > 0 && (
         <p className="text-neg text-xs mt-2">
-          חסרים מחירים חיים עבור: {missingSymbols.join(", ")}. הפוזיציות האלה לא נכללו בשווי.
+          חסרים מחירים חיים עבור: {missingSymbols.join(", ")}. הפוזיציות האלה נכללות בעלות
+          הכניסה בלבד (ללא רווח/הפסד חי).
         </p>
       )}
 

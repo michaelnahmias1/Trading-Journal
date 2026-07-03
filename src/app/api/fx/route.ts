@@ -115,17 +115,30 @@ export async function GET() {
 
     // 4. Someone else is refreshing. Re-read for their fresh value; otherwise
     //    serve the stale one rather than spending another API call.
-    const { data: latest } = await supabase
-      .from("app_cache")
-      .select("payload")
-      .eq("key", CACHE_KEY)
-      .maybeSingle();
-    const p = (latest?.payload as FxPayload | undefined) ?? cached;
-    if (p && typeof p.rate === "number") {
+    const readLatest = async (): Promise<FxPayload | undefined> => {
+      const { data: latest } = await supabase
+        .from("app_cache")
+        .select("payload")
+        .eq("key", CACHE_KEY)
+        .maybeSingle();
+      const p = (latest?.payload as FxPayload | undefined) ?? cached;
+      return p && typeof p.rate === "number" ? p : undefined;
+    };
+    let p = await readLatest();
+    if (!p) {
+      // Cold cache (first-ever fetch): the winner is fetching right now. Give it
+      // one bounded chance to land before burning another provider call — without
+      // this, N concurrent cold callers each hit the API and blow the ≤3/day
+      // budget in a single burst.
+      await new Promise((r) => setTimeout(r, 1500));
+      p = await readLatest();
+    }
+    if (p) {
       mem = p;
       return ok(p);
     }
-    // Nothing usable cached at all → fall back to a direct fetch.
+    // Still nothing usable (winner died mid-fetch) → self-heal with a direct
+    // fetch rather than locking the rate out for the whole window.
     return ok(await refreshAndStore(supabase));
   } catch (e) {
     // DB cache unavailable (e.g. migration not applied yet) or fetch failed.

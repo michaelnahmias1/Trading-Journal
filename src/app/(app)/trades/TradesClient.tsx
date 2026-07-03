@@ -9,7 +9,7 @@ import {
   netPnl,
   positionSize,
   remainingQuantity,
-  totalCommissions,
+  remainingRoundTripCommission,
 } from "@/lib/calculations";
 import { formatMoney, formatNumber, formatPercent, pnlColor } from "@/lib/format";
 import { createClient } from "@/lib/supabase/client";
@@ -160,7 +160,9 @@ export function TradesClient({
   const liveNet = (t: Trade): number | null => {
     const gross = liveGross(t);
     if (gross == null) return null;
-    return netFromGross(gross, totalCommissions(t));
+    // Only the friction still ahead of the remaining quantity — the tranches
+    // already netted their own commissions (avoids double-counting the entry).
+    return netFromGross(gross, remainingRoundTripCommission(t, closesByTrade[t.id] ?? []));
   };
 
   const strategyName = (id: string | null) =>

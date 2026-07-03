@@ -5,8 +5,8 @@ import {
   netFromGross,
   realizedNetFromCloses,
   remainingQuantity,
+  remainingRoundTripCommission,
   riskAmount,
-  totalCommissions,
 } from "@/lib/calculations";
 import { formatMoney, formatNumber, pnlColor } from "@/lib/format";
 import { useLiveQuotes } from "@/lib/useLiveQuotes";
@@ -38,13 +38,18 @@ export function OpenTradePanel({ trade, closes }: { trade: Trade; closes: TradeC
   const closedSoFar = closedQuantity(closes);
   const realizedSoFar = closes.length > 0 ? realizedNetFromCloses(trade, closes) : null;
 
+  // Friction still ahead of the remaining quantity: the tranches already paid
+  // their own exit commission + a pro-rata entry share, so we only charge the
+  // rest here (equals the classic 2 × per-side when nothing was closed).
+  const friction = remainingRoundTripCommission(trade, closes);
+
   let gross: number | null = null;
   let net: number | null = null;
   let r: number | null = null;
   if (price != null) {
     const raw = (price - trade.entry_price) * remaining;
     gross = trade.direction === "long" ? raw : -raw;
-    net = netFromGross(gross, totalCommissions(trade));
+    net = netFromGross(gross, friction);
     const risk = riskAmount(trade);
     if (risk != null) r = gross / risk;
   }
@@ -101,8 +106,12 @@ export function OpenTradePanel({ trade, closes }: { trade: Trade; closes: TradeC
           />
         )}
         <Row
-          label={`עמלות (2 × ${formatMoney(trade.commission_per_side, ccy)})`}
-          value={`− ${formatMoney(totalCommissions(trade), ccy)}`}
+          label={
+            closedSoFar > 0
+              ? "עמלות ליתרה (חלק כניסה יחסי + יציאה)"
+              : `עמלות (2 × ${formatMoney(trade.commission_per_side, ccy)})`
+          }
+          value={`− ${formatMoney(friction, ccy)}`}
         />
         <Row label="R נוכחי" value={r == null ? "—" : `${formatNumber(r, 2)}R`} />
         <div className="flex items-baseline justify-between mt-1 pt-2 border-t border-border">

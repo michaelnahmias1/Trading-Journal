@@ -12,6 +12,7 @@ import {
   positionSize,
   realizedNetFromCloses,
   remainingQuantity,
+  remainingRoundTripCommission,
   rMultiple,
   taxAmount,
   taxableBase,
@@ -205,6 +206,27 @@ describe("filterClosedByTimeframe", () => {
     const r = filterClosedByTimeframe([jan, june, lastYear, open], "all", now);
     expect(r.map((t) => t.id).sort()).toEqual(["jan", "jun", "ly"]);
   });
+
+  // Regression: boundaries compare calendar DATE STRINGS, so a Jan-1 exit is in
+  // the Year window in EVERY timezone. The old Date-object compare parsed
+  // exit_date as UTC midnight but built the window start at LOCAL midnight —
+  // west of UTC that pushed Jan-1 exits into the previous tax year.
+  it("includes an exit exactly on the window boundary regardless of timezone", () => {
+    const jan1 = makeTrade({ id: "j1", exit_date: "2026-01-01" });
+    const dec31 = makeTrade({ id: "d31", exit_date: "2025-12-31" });
+    const year = filterClosedByTimeframe([jan1, dec31], "year", now);
+    expect(year.map((t) => t.id)).toEqual(["j1"]);
+
+    const jun1 = makeTrade({ id: "jn1", exit_date: "2026-06-01" });
+    const may31 = makeTrade({ id: "my31", exit_date: "2026-05-31" });
+    expect(filterClosedByTimeframe([jun1, may31], "month", now).map((t) => t.id)).toEqual(["jn1"]);
+    // Q2 starts Apr 1.
+    const apr1 = makeTrade({ id: "ap1", exit_date: "2026-04-01" });
+    const mar31 = makeTrade({ id: "mr31", exit_date: "2026-03-31" });
+    expect(filterClosedByTimeframe([apr1, mar31], "quarter", now).map((t) => t.id)).toEqual([
+      "ap1",
+    ]);
+  });
 });
 
 describe("equityCurve", () => {
@@ -316,6 +338,47 @@ describe("partial closes — remaining quantity & realized net", () => {
       30,
       9
     );
+  });
+
+  it("remainingRoundTripCommission: pro-rata entry share + one exit", () => {
+    const t = makeTrade({
+      exit_price: null,
+      exit_date: null,
+      quantity: 10,
+      commission_per_side: 5,
+    });
+    // Nothing closed → the classic round trip: 5 (entry) + 5 (exit) = 10.
+    expect(remainingRoundTripCommission(t, [])).toBeCloseTo(10, 9);
+    // 4 of 10 closed → remaining entry share 5 × 6/10 = 3, plus exit 5 = 8.
+    expect(remainingRoundTripCommission(t, [makeClose({ quantity: 4 })])).toBeCloseTo(8, 9);
+  });
+
+  it("portfolio live net does NOT double-count the entry commission after a partial close", () => {
+    // 10 @ 100, per-side commission 5. Close 4 @ 110 (tranche commission 5).
+    const open = makeTrade({
+      id: "o",
+      exit_price: null,
+      exit_date: null,
+      entry_price: 100,
+      quantity: 10,
+      commission_per_side: 5,
+      symbol: "MSFT",
+    });
+    const closes = [makeClose({ trade_id: "o", quantity: 4, close_price: 110, commission: 5 })];
+    const v = portfolioValue({
+      initialCapitalUsd: 10000,
+      initialCapitalIls: 0,
+      closedTrades: [],
+      openTrades: [open],
+      quotes: { MSFT: 110 },
+      fxRate: 3.7,
+      closesByTrade: { o: closes },
+    });
+    // Live gross on remaining 6 = 60; friction = entry share 5×6/10 (=3) + exit 5.
+    expect(v.openLiveNetUsd).toBeCloseTo(0.75 * (60 - 8), 6);
+    // Sanity: realized tranche used its own commission + 4/10 of the entry —
+    // together the two paths consume exactly one entry + tranche exits.
+    expect(realizedNetFromCloses(open, closes)).toBeCloseTo(0.75 * (40 - 5 - 2), 6);
   });
 
   it("a full close split into tranches equals one close at the weighted average", () => {

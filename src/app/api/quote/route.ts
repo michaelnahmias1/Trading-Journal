@@ -15,7 +15,9 @@ export async function GET(request: Request) {
   const symbols = (searchParams.get("symbols") ?? "")
     .split(",")
     .map((s) => s.trim().toUpperCase())
-    .filter(Boolean);
+    .filter(Boolean)
+    // Defense-in-depth: bound the fan-out to upstream providers per request.
+    .slice(0, 50);
 
   if (symbols.length === 0) return NextResponse.json({ quotes: {} });
 

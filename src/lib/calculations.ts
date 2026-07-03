@@ -127,6 +127,22 @@ export function remainingQuantity(trade: Trade, closes: TradeClose[]): number {
 }
 
 /**
+ * Round-trip commission still "owed" by the remaining open quantity: the
+ * pro-rata share of the single entry commission that the tranches have NOT yet
+ * consumed, plus one exit commission for the eventual close. With no closes it
+ * reduces to the classic 2 × commission_per_side. Using the FULL entry
+ * commission here would double-count the share already netted against the
+ * tranches in realizedNetFromCloses, understating "net if I liquidate now".
+ */
+export function remainingRoundTripCommission(trade: Trade, closes: TradeClose[]): number {
+  const entryShare =
+    trade.quantity > 0
+      ? trade.commission_per_side * (remainingQuantity(trade, closes) / trade.quantity)
+      : trade.commission_per_side;
+  return entryShare + trade.commission_per_side;
+}
+
+/**
  * Realized NET P&L from the partial closes taken on a still-open trade.
  * Each tranche is netted against its own exit commission plus a pro-rata share
  * of the single entry commission (so a one-shot full close via this path equals
@@ -148,19 +164,29 @@ export function realizedNetFromCloses(trade: Trade, closes: TradeClose[]): numbe
 // ── Time filtering ───────────────────────────────────────────────────────────
 // Calendar-based windows relative to `now`. Closed trades are placed by
 // exit_date; this keeps the "Year" view aligned with the Jan-1 tax reset.
+//
+// Boundaries are compared as CALENDAR DATE STRINGS ("YYYY-MM-DD"), not Date
+// objects: exit_date is a DATE column, and `new Date("YYYY-MM-DD")` parses as
+// UTC midnight while `new Date(y, 0, 1)` is LOCAL midnight — west of UTC that
+// mismatch silently dropped Jan-1 exits from the Year (tax) window.
 
-function startOfTimeframe(timeframe: Timeframe, now: Date): Date | null {
+function startOfTimeframe(timeframe: Timeframe, now: Date): string | null {
   const y = now.getFullYear();
+  let month: number;
   switch (timeframe) {
     case "month":
-      return new Date(y, now.getMonth(), 1);
+      month = now.getMonth();
+      break;
     case "quarter":
-      return new Date(y, Math.floor(now.getMonth() / 3) * 3, 1);
+      month = Math.floor(now.getMonth() / 3) * 3;
+      break;
     case "year":
-      return new Date(y, 0, 1);
+      month = 0;
+      break;
     case "all":
       return null;
   }
+  return `${y}-${String(month + 1).padStart(2, "0")}-01`;
 }
 
 /** Closed trades whose exit_date falls within the timeframe (relative to now). */
@@ -173,7 +199,8 @@ export function filterClosedByTimeframe(
   return trades.filter((t) => {
     if (!isClosed(t) || t.exit_date == null) return false;
     if (start == null) return true;
-    return new Date(t.exit_date) >= start;
+    // Lexicographic compare works because both sides are zero-padded ISO dates.
+    return t.exit_date.slice(0, 10) >= start;
   });
 }
 
@@ -389,7 +416,9 @@ function nativeBreakdown(input: PortfolioInput): Record<Currency, NativeParts> {
     if (price == null) continue;
     const raw = (price - t.entry_price) * remaining;
     const gross = t.direction === "long" ? raw : -raw;
-    parts.openLiveNet += netFromGross(gross, totalCommissions(t));
+    // Friction on the remainder only — the tranches already consumed their
+    // pro-rata entry-commission share (see remainingRoundTripCommission).
+    parts.openLiveNet += netFromGross(gross, remainingRoundTripCommission(t, closes));
   }
 
   return acc;
