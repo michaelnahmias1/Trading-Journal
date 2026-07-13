@@ -4,6 +4,7 @@ import {
   closedQuantity,
   computeStats,
   equityCurve,
+  equityStats,
   filterClosedByTimeframe,
   grossPnl,
   maxFavorableGross,
@@ -280,6 +281,49 @@ describe("equityCurve", () => {
     const curve = equityCurve([b, a]); // intentionally out of order
     expect(curve.map((p) => p.gross)).toEqual([100, 0]);
     expect(curve.map((p) => p.net)).toEqual([75, 0]);
+  });
+});
+
+describe("equityCurve — peak / drawdown / new-high tagging", () => {
+  it("tags running peak, drawdown and fresh highs on the gross curve", () => {
+    const a = makeTrade({ id: "a", exit_date: "2026-02-01", exit_price: 110 }); // +100 → high
+    const b = makeTrade({ id: "b", exit_date: "2026-03-01", exit_price: 90 }); // −100 → cum 0
+    const c = makeTrade({ id: "c", exit_date: "2026-04-01", exit_price: 130 }); // +300 → cum 300, high
+    const curve = equityCurve([a, b, c]);
+
+    expect(curve.map((p) => p.gross)).toEqual([100, 0, 300]);
+    expect(curve.map((p) => p.peakGross)).toEqual([100, 100, 300]);
+    expect(curve.map((p) => p.drawdownGross)).toEqual([0, -100, 0]);
+    expect(curve.map((p) => p.isHighGross)).toEqual([true, false, true]);
+    expect(curve.map((p) => p.tradeId)).toEqual(["a", "b", "c"]);
+  });
+});
+
+describe("equityStats", () => {
+  it("peak, deepest drawdown (₪ and % of the peak it fell from), and endpoints", () => {
+    const a = makeTrade({ id: "a", exit_date: "2026-02-01", exit_price: 110 }); // +100
+    const b = makeTrade({ id: "b", exit_date: "2026-03-01", exit_price: 90 }); // −100 → cum 0
+    const c = makeTrade({ id: "c", exit_date: "2026-04-01", exit_price: 130 }); // +300 → cum 300
+    const s = equityStats(equityCurve([a, b, c]))!;
+
+    expect(s.peak).toBe(300);
+    expect(s.finalGross).toBe(300);
+    expect(s.maxDrawdown).toBe(-100); // fell from a peak of 100 to 0
+    expect(s.maxDrawdownPct).toBeCloseTo(-1, 9); // −100 / 100
+    expect(s.currentDrawdown).toBe(0); // ends at a fresh high
+    expect(s.currentDrawdownPct).toBe(0);
+  });
+
+  it("drawdown % is null while the peak never rose above breakeven", () => {
+    const a = makeTrade({ id: "a", exit_date: "2026-02-01", exit_price: 90 }); // −100
+    const s = equityStats(equityCurve([a]))!;
+    expect(s.peak).toBe(0);
+    expect(s.maxDrawdown).toBe(-100);
+    expect(s.maxDrawdownPct).toBeNull(); // no positive peak to measure against
+  });
+
+  it("returns null for an empty curve", () => {
+    expect(equityStats([])).toBeNull();
   });
 });
 

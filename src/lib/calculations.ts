@@ -329,11 +329,23 @@ export interface EquityPoint {
   date: string; // ISO date of the closing trade
   gross: number; // cumulative gross
   net: number; // cumulative net
+  // Identity of the trade that produced this step, so the chart can deep-link a
+  // point back to its trade.
+  tradeId: string;
+  symbol: string;
+  // Running peak of the GROSS curve up to and including this point (baseline 0,
+  // i.e. breakeven before the first trade) and the drawdown from it (≤ 0). These
+  // drive the underwater chart and the "new high" markers. Gross, to match the
+  // app's gross-first framing and the prominent curve line.
+  peakGross: number;
+  drawdownGross: number; // gross − peakGross, always ≤ 0
+  isHighGross: boolean; // this point set a fresh gross equity high
 }
 
 /**
  * Cumulative gross/net equity over time, ordered by exit_date. Pass the
  * time-filtered closed set; the curve starts at the first close in the window.
+ * Each point also carries its running peak / drawdown and the trade behind it.
  */
 export function equityCurve(closedTrades: Trade[]): EquityPoint[] {
   const sorted = [...closedTrades]
@@ -342,11 +354,73 @@ export function equityCurve(closedTrades: Trade[]): EquityPoint[] {
 
   let cumGross = 0;
   let cumNet = 0;
+  let peakGross = 0; // breakeven baseline before any trade
   return sorted.map((t) => {
     cumGross += grossPnl(t) ?? 0;
     cumNet += netPnl(t) ?? 0;
-    return { date: t.exit_date!, gross: cumGross, net: cumNet };
+    const isHighGross = cumGross > peakGross;
+    if (isHighGross) peakGross = cumGross;
+    return {
+      date: t.exit_date!,
+      gross: cumGross,
+      net: cumNet,
+      tradeId: t.id,
+      symbol: t.symbol,
+      peakGross,
+      drawdownGross: cumGross - peakGross,
+      isHighGross,
+    };
   });
+}
+
+/**
+ * Headline numbers that describe the SHAPE of an equity curve, computed on the
+ * GROSS series (the app's primary framing):
+ *   • peak            — best cumulative gross reached in the window (≥ 0).
+ *   • final           — the window's total gross / net (the curve's endpoint).
+ *   • maxDrawdown     — deepest peak-to-trough giveback, in currency (≤ 0), plus
+ *                       its size as a fraction of the peak it fell from. That
+ *                       percentage is null when the peak was still at/below the
+ *                       breakeven baseline (nothing to give back a % of).
+ *   • currentDrawdown — how far below the running peak the curve sits right now.
+ * Returns null for an empty curve. Percentages are "giveback from the peak",
+ * NOT a return on capital — the curve is anchored at 0, not at account equity.
+ */
+export interface EquityStats {
+  peak: number;
+  finalGross: number;
+  finalNet: number;
+  maxDrawdown: number; // ≤ 0
+  maxDrawdownPct: number | null; // ≤ 0
+  currentDrawdown: number; // ≤ 0
+  currentDrawdownPct: number | null; // ≤ 0
+}
+
+export function equityStats(points: EquityPoint[]): EquityStats | null {
+  if (points.length === 0) return null;
+
+  let peak = 0;
+  let maxDrawdown = 0;
+  let peakAtTrough = 0; // running peak at the moment of the deepest drawdown
+  for (const p of points) {
+    if (p.gross > peak) peak = p.gross;
+    const dd = p.gross - peak;
+    if (dd < maxDrawdown) {
+      maxDrawdown = dd;
+      peakAtTrough = peak;
+    }
+  }
+
+  const last = points[points.length - 1];
+  return {
+    peak,
+    finalGross: last.gross,
+    finalNet: last.net,
+    maxDrawdown,
+    maxDrawdownPct: peakAtTrough > 0 ? maxDrawdown / peakAtTrough : null,
+    currentDrawdown: last.drawdownGross,
+    currentDrawdownPct: last.peakGross > 0 ? last.drawdownGross / last.peakGross : null,
+  };
 }
 
 // ── Portfolio value (state, not statistics) ──────────────────────────────────
