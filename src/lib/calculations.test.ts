@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
+  captureEfficiency,
   closedQuantity,
   computeStats,
   equityCurve,
   filterClosedByTimeframe,
   grossPnl,
+  maxFavorableGross,
   netFromGross,
   netPnl,
   percentReturn,
@@ -39,6 +41,8 @@ function makeTrade(over: Partial<Trade> = {}): Trade {
     target_price: null,
     strategy_id: null,
     notes: null,
+    retro_lesson: null,
+    max_favorable_price: null,
     screenshot_url: null,
     created_at: "2026-01-10T00:00:00Z",
     updated_at: "2026-01-20T00:00:00Z",
@@ -80,6 +84,46 @@ describe("grossPnl", () => {
   it("carries no commission or tax", () => {
     // gross ignores commissions entirely.
     expect(grossPnl(makeTrade({ commission_per_side: 5, exit_price: 110 }))).toBe(100);
+  });
+});
+
+describe("maxFavorableGross / captureEfficiency (MFE)", () => {
+  it("long peak: (peak − entry) × qty, gross terms", () => {
+    // entry 100, exit 110, peak 120, qty 10 → peak gross 200, captured 100.
+    const t = makeTrade({ entry_price: 100, exit_price: 110, max_favorable_price: 120, quantity: 10 });
+    expect(maxFavorableGross(t)).toBe(200);
+    expect(captureEfficiency(t)).toBeCloseTo(0.5, 9);
+  });
+
+  it("short peak: inverted (best price is BELOW entry)", () => {
+    // short entry 100, exit 95, peak (low) 90, qty 10 → peak gross 100, took 50.
+    const t = makeTrade({
+      direction: "short",
+      entry_price: 100,
+      exit_price: 95,
+      max_favorable_price: 90,
+      quantity: 10,
+    });
+    expect(maxFavorableGross(t)).toBe(100);
+    expect(captureEfficiency(t)).toBeCloseTo(0.5, 9);
+  });
+
+  it("full capture: exit at the peak → 100%", () => {
+    const t = makeTrade({ entry_price: 100, exit_price: 120, max_favorable_price: 120, quantity: 10 });
+    expect(captureEfficiency(t)).toBeCloseTo(1, 9);
+  });
+
+  it("no peak recorded → both null", () => {
+    const t = makeTrade({ max_favorable_price: null });
+    expect(maxFavorableGross(t)).toBeNull();
+    expect(captureEfficiency(t)).toBeNull();
+  });
+
+  it("efficiency is null when the peak never showed a profit", () => {
+    // peak below entry for a long → non-positive potential, nothing to capture.
+    const t = makeTrade({ entry_price: 100, exit_price: 95, max_favorable_price: 98, quantity: 10 });
+    expect(maxFavorableGross(t)).toBe(-20);
+    expect(captureEfficiency(t)).toBeNull();
   });
 });
 

@@ -47,7 +47,9 @@ export function EditTradeModal({
     target_price: str(trade.target_price),
     exit_date: trade.exit_date ?? "",
     exit_price: str(trade.exit_price),
+    max_favorable_price: str(trade.max_favorable_price),
     notes: trade.notes ?? "",
+    retro_lesson: trade.retro_lesson ?? "",
   });
 
   function set<K extends keyof typeof form>(key: K, value: string) {
@@ -88,7 +90,9 @@ export function EditTradeModal({
         target_price: num(form.target_price),
         exit_date: exitDate,
         exit_price: exitPrice,
+        max_favorable_price: num(form.max_favorable_price),
         notes: form.notes.trim() || null,
+        retro_lesson: form.retro_lesson.trim() || null,
       })
       .eq("id", trade.id)
       .select()
@@ -282,11 +286,33 @@ export function EditTradeModal({
             />
           </div>
           <div className="col-span-2">
-            <label className={labelCls}>הערות</label>
+            <label className={labelCls}>מחיר שיא לטובת העסקה</label>
             <input
+              type="number"
+              step="any"
+              inputMode="decimal"
+              className={field}
+              value={form.max_favorable_price}
+              onChange={(e) => set("max_favorable_price", e.target.value)}
+              placeholder="הגבוה ביותר בלונג · הנמוך ביותר בשורט"
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={labelCls}>הערות ברגע הכניסה</label>
+            <textarea
+              rows={2}
               className={field}
               value={form.notes}
               onChange={(e) => set("notes", e.target.value)}
+            />
+          </div>
+          <div className="col-span-2">
+            <label className={labelCls}>לקח בדיעבד</label>
+            <textarea
+              rows={2}
+              className={field}
+              value={form.retro_lesson}
+              onChange={(e) => set("retro_lesson", e.target.value)}
             />
           </div>
           {allTags && (

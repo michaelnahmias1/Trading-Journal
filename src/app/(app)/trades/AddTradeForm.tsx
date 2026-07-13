@@ -40,7 +40,9 @@ export function AddTradeForm({
     target_price: "",
     exit_date: "",
     exit_price: "",
+    max_favorable_price: "",
     notes: "",
+    retro_lesson: "",
   });
 
   function set<K extends keyof typeof form>(key: K, value: string) {
@@ -91,7 +93,9 @@ export function AddTradeForm({
         target_price: num(form.target_price),
         exit_date: exitDate,
         exit_price: exitPrice,
+        max_favorable_price: num(form.max_favorable_price),
         notes: form.notes.trim() || null,
+        retro_lesson: form.retro_lesson.trim() || null,
       })
       .select()
       .single();
@@ -131,7 +135,9 @@ export function AddTradeForm({
       target_price: "",
       exit_date: "",
       exit_price: "",
+      max_favorable_price: "",
       notes: "",
+      retro_lesson: "",
     }));
     setOpen(false);
     // Hand the freshly inserted row back so the list shows it instantly — no
@@ -300,12 +306,34 @@ export function AddTradeForm({
               onChange={(e) => set("exit_price", e.target.value)}
             />
           </div>
-          <div className="col-span-2 md:col-span-4">
-            <label className={labelCls}>הערות</label>
+          <div>
+            <label className={labelCls}>מחיר שיא לטובת העסקה</label>
             <input
+              type="number"
+              step="any"
+              inputMode="decimal"
+              className={field}
+              value={form.max_favorable_price}
+              onChange={(e) => set("max_favorable_price", e.target.value)}
+              placeholder="הגבוה ביותר בלונג"
+            />
+          </div>
+          <div className="col-span-2 md:col-span-4">
+            <label className={labelCls}>הערות ברגע הכניסה</label>
+            <textarea
+              rows={2}
               className={field}
               value={form.notes}
               onChange={(e) => set("notes", e.target.value)}
+            />
+          </div>
+          <div className="col-span-2 md:col-span-4">
+            <label className={labelCls}>לקח בדיעבד</label>
+            <textarea
+              rows={2}
+              className={field}
+              value={form.retro_lesson}
+              onChange={(e) => set("retro_lesson", e.target.value)}
             />
           </div>
           <div className="col-span-2 md:col-span-4">

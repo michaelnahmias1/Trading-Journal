@@ -32,7 +32,16 @@ export interface Trade {
   stop_loss: number | null;
   target_price: number | null;
   strategy_id: string | null;
+  /** Free-text note captured at the moment of entry. */
   notes: string | null;
+  /** Free-text lesson written in hindsight, after the trade is done. */
+  retro_lesson: string | null;
+  /**
+   * Best price the position reached while open — the high for a long, the low
+   * for a short. A raw price; the gross "max profit" (MFE) and how much of it
+   * was captured are DERIVED from it, never stored.
+   */
+  max_favorable_price: number | null;
   screenshot_url: string | null;
   created_at: string;
   updated_at: string;

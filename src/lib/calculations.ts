@@ -38,6 +38,37 @@ export function grossPnl(trade: Trade): number | null {
   return trade.direction === "long" ? raw : -raw;
 }
 
+/**
+ * Peak GROSS profit the position reached while open ("max favorable excursion"),
+ * in native currency, direction-adjusted — computed from the manually recorded
+ * best price the same way gross is computed from the exit price. Returns null
+ * when no peak price was recorded.
+ *
+ * It is the *unrealized* best case, so it ignores commissions/tax on purpose:
+ * it answers "how much was the market ever handing me?", to be compared against
+ * the gross actually taken (see captureEfficiency).
+ */
+export function maxFavorableGross(trade: Trade): number | null {
+  if (trade.max_favorable_price == null) return null;
+  const raw = (trade.max_favorable_price - trade.entry_price) * trade.quantity;
+  return trade.direction === "long" ? raw : -raw;
+}
+
+/**
+ * How much of the peak gross profit the closed trade actually captured, as a
+ * fraction (1 = you took the whole move; 0.4 = you left 60% on the table).
+ * Null unless the trade is closed, a peak was recorded, and that peak was
+ * actually in profit (a non-positive peak has no potential to have captured).
+ * Can exceed 1 only if the recorded peak is below the realized exit — i.e. the
+ * peak was mis-entered — so callers may clamp for display.
+ */
+export function captureEfficiency(trade: Trade): number | null {
+  const peak = maxFavorableGross(trade);
+  const gross = grossPnl(trade);
+  if (peak == null || gross == null || peak <= 0) return null;
+  return gross / peak;
+}
+
 /** Total commissions for the round trip: entry + exit. */
 export function totalCommissions(trade: Trade): number {
   return 2 * trade.commission_per_side;

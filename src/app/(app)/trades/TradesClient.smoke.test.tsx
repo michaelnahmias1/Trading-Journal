@@ -56,6 +56,8 @@ const trade = (over: Partial<Trade> = {}): Trade => ({
   target_price: null,
   strategy_id: null,
   notes: null,
+  retro_lesson: null,
+  max_favorable_price: null,
   screenshot_url: null,
   created_at: "",
   updated_at: "",

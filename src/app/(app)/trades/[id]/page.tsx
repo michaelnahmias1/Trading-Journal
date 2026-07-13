@@ -1,9 +1,11 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import {
+  captureEfficiency,
   closedQuantity,
   grossPnl,
   isClosed,
+  maxFavorableGross,
   netPnl,
   rMultiple,
   riskAmount,
@@ -11,7 +13,7 @@ import {
   totalCommissions,
 } from "@/lib/calculations";
 import { getStrategies, getTags, getTrade, getTradeCloses, getTradeTags } from "@/lib/data";
-import { formatMoney, formatNumber, pnlColor } from "@/lib/format";
+import { formatMoney, formatNumber, formatPercent, pnlColor } from "@/lib/format";
 import { TradeChartSection } from "@/components/TradeChartSection";
 import type { Currency } from "@/lib/types";
 import { EditTradeButton } from "./EditTradeButton";
@@ -57,6 +59,10 @@ export default async function TradeDetailPage({
   const commissions = totalCommissions(trade);
   const risk = riskAmount(trade);
   const r = rMultiple(trade);
+  // Max favorable excursion: the best gross the trade ever showed, and how much
+  // of it was actually captured. Both null unless a peak price was recorded.
+  const maxGross = maxFavorableGross(trade);
+  const capture = captureEfficiency(trade);
   const setup = trade.strategy_id
     ? strategies.find((s) => s.id === trade.strategy_id)?.name
     : null;
@@ -134,6 +140,32 @@ export default async function TradeDetailPage({
                   {formatMoney(net ?? 0, ccy, { signed: true })}
                 </span>
               </div>
+
+              {/* Max favorable excursion — the peak gross the trade ever showed,
+                  and how much of it the exit actually captured. Trade-management
+                  feedback: a low capture on a big peak means money left behind. */}
+              {maxGross != null && (
+                <div className="mt-3 pt-3 border-t border-border">
+                  <Row
+                    label="רווח מקסימלי (שיא ברוטו)"
+                    value={formatMoney(maxGross, ccy, { signed: true })}
+                    color={pnlColor(maxGross)}
+                  />
+                  {capture != null ? (
+                    <Row
+                      label="מיצוי העסקה (מהשיא)"
+                      value={formatPercent(Math.min(capture, 1))}
+                      color={pnlColor(capture)}
+                    />
+                  ) : (
+                    maxGross <= 0 && (
+                      <p className="text-muted text-xs mt-1">
+                        השיא לא היה ברווח — אין פוטנציאל למדוד מולו מיצוי.
+                      </p>
+                    )
+                  )}
+                </div>
+              )}
             </>
           ) : (
             <OpenTradePanel trade={trade} closes={closes} />
@@ -237,8 +269,15 @@ export default async function TradeDetailPage({
 
       {trade.notes && (
         <div className="bg-surface border border-border rounded-xl p-5">
-          <h2 className="text-sm uppercase tracking-wide text-muted mb-2">הערות</h2>
+          <h2 className="text-sm uppercase tracking-wide text-muted mb-2">הערות ברגע הכניסה</h2>
           <p className="text-sm whitespace-pre-wrap">{trade.notes}</p>
+        </div>
+      )}
+
+      {trade.retro_lesson && (
+        <div className="bg-surface border border-border rounded-xl p-5">
+          <h2 className="text-sm uppercase tracking-wide text-muted mb-2">לקח בדיעבד</h2>
+          <p className="text-sm whitespace-pre-wrap">{trade.retro_lesson}</p>
         </div>
       )}
     </div>
