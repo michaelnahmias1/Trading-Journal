@@ -37,10 +37,8 @@ export function AddTradeForm({
     commission_per_side: String(defaultCommission || ""),
     strategy_id: "",
     stop_loss: "",
-    target_price: "",
     exit_date: "",
     exit_price: "",
-    max_favorable_price: "",
     notes: "",
     retro_lesson: "",
   });
@@ -90,10 +88,8 @@ export function AddTradeForm({
         commission_per_side: num(form.commission_per_side) ?? 0,
         strategy_id: form.strategy_id || null,
         stop_loss: num(form.stop_loss),
-        target_price: num(form.target_price),
         exit_date: exitDate,
         exit_price: exitPrice,
-        max_favorable_price: num(form.max_favorable_price),
         notes: form.notes.trim() || null,
         retro_lesson: form.retro_lesson.trim() || null,
       })
@@ -132,10 +128,8 @@ export function AddTradeForm({
       entry_price: "",
       quantity: "",
       stop_loss: "",
-      target_price: "",
       exit_date: "",
       exit_price: "",
-      max_favorable_price: "",
       notes: "",
       retro_lesson: "",
     }));
@@ -276,17 +270,6 @@ export function AddTradeForm({
             />
           </div>
           <div>
-            <label className={labelCls}>מחיר יעד</label>
-            <input
-              type="number"
-              step="any"
-              inputMode="decimal"
-              className={field}
-              value={form.target_price}
-              onChange={(e) => set("target_price", e.target.value)}
-            />
-          </div>
-          <div>
             <label className={labelCls}>תאריך יציאה</label>
             <input
               type="date"
@@ -304,18 +287,6 @@ export function AddTradeForm({
               className={field}
               value={form.exit_price}
               onChange={(e) => set("exit_price", e.target.value)}
-            />
-          </div>
-          <div>
-            <label className={labelCls}>מחיר שיא לטובת העסקה</label>
-            <input
-              type="number"
-              step="any"
-              inputMode="decimal"
-              className={field}
-              value={form.max_favorable_price}
-              onChange={(e) => set("max_favorable_price", e.target.value)}
-              placeholder="הגבוה ביותר בלונג"
             />
           </div>
           <div className="col-span-2 md:col-span-4">

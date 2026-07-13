@@ -13,11 +13,14 @@ import {
   totalCommissions,
 } from "@/lib/calculations";
 import { getStrategies, getTags, getTrade, getTradeCloses, getTradeTags } from "@/lib/data";
+import { maxFavorablePriceFromHistory } from "@/lib/market/mfe";
+import { createClient } from "@/lib/supabase/server";
 import { formatMoney, formatNumber, formatPercent, pnlColor } from "@/lib/format";
 import { TradeChartSection } from "@/components/TradeChartSection";
 import type { Currency } from "@/lib/types";
 import { EditTradeButton } from "./EditTradeButton";
 import { OpenTradePanel } from "./OpenTradePanel";
+import { TradeJournal } from "./TradeJournal";
 
 export const dynamic = "force-dynamic";
 
@@ -60,20 +63,22 @@ export default async function TradeDetailPage({
   const risk = riskAmount(trade);
   const r = rMultiple(trade);
   // Max favorable excursion: the best gross the trade ever showed, and how much
-  // of it was actually captured. Both null unless a peak price was recorded.
-  const maxGross = maxFavorableGross(trade);
-  const capture = captureEfficiency(trade);
+  // of it was actually captured. The peak PRICE is now derived automatically
+  // from real daily bars over the trade's open window (the highest high for a
+  // long, the lowest low for a short) rather than typed by hand — see
+  // maxFavorablePriceFromHistory. We fall back to any legacy manually-entered
+  // value, and to null (section hidden) when history is unavailable. Only for
+  // closed trades — that's the only place the capture figure is shown.
+  const supabase = await createClient();
+  const autoMaxPrice = closed
+    ? await maxFavorablePriceFromHistory(supabase, trade).catch(() => null)
+    : null;
+  const tradeForMfe = { ...trade, max_favorable_price: autoMaxPrice ?? trade.max_favorable_price };
+  const maxGross = maxFavorableGross(tradeForMfe);
+  const capture = captureEfficiency(tradeForMfe);
   const setup = trade.strategy_id
     ? strategies.find((s) => s.id === trade.strategy_id)?.name
     : null;
-
-  // Planned reward:risk — how much you aimed to make per unit of risk, set BEFORE
-  // the trade (target vs. stop). Compare it against the R actually achieved (`r`).
-  const plannedRR =
-    trade.stop_loss != null && trade.target_price != null
-      ? Math.abs(trade.target_price - trade.entry_price) /
-        Math.abs(trade.entry_price - trade.stop_loss)
-      : null;
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -191,15 +196,7 @@ export default async function TradeDetailPage({
             label="סטופ לוס"
             value={trade.stop_loss == null ? "—" : formatMoney(trade.stop_loss, ccy)}
           />
-          <Row
-            label="מחיר יעד"
-            value={trade.target_price == null ? "—" : formatMoney(trade.target_price, ccy)}
-          />
           <Row label="סיכון מתוכנן" value={risk == null ? "—" : formatMoney(risk, ccy)} />
-          <Row
-            label="יחס סיכון/סיכוי מתוכנן"
-            value={plannedRR == null ? "—" : `${formatNumber(plannedRR, 2)}R`}
-          />
 
           {/* The execution — what actually happened. */}
           <h3 className="text-xs text-muted mt-4 mb-1">הביצוע</h3>
@@ -228,10 +225,10 @@ export default async function TradeDetailPage({
             <Row label="יציאה" value="— (עסקה פתוחה)" />
           )}
 
-          {(trade.stop_loss == null || trade.target_price == null) && (
+          {trade.stop_loss == null && (
             <p className="text-muted text-xs mt-3">
-              חסרים שדות תכנון. לחצו על «עריכה» כדי למלא סטופ לוס ומחיר יעד — כך יחושב יחס
-              הסיכון/סיכוי וה־R בפועל.
+              חסר סטופ לוס. לחצו על «עריכה» כדי למלא אותו — כך יחושבו הסיכון המתוכנן וה־R
+              בפועל.
             </p>
           )}
         </div>
@@ -267,19 +264,9 @@ export default async function TradeDetailPage({
         </div>
       )}
 
-      {trade.notes && (
-        <div className="bg-surface border border-border rounded-xl p-5">
-          <h2 className="text-sm uppercase tracking-wide text-muted mb-2">הערות ברגע הכניסה</h2>
-          <p className="text-sm whitespace-pre-wrap">{trade.notes}</p>
-        </div>
-      )}
-
-      {trade.retro_lesson && (
-        <div className="bg-surface border border-border rounded-xl p-5">
-          <h2 className="text-sm uppercase tracking-wide text-muted mb-2">לקח בדיעבד</h2>
-          <p className="text-sm whitespace-pre-wrap">{trade.retro_lesson}</p>
-        </div>
-      )}
+      {/* Notes & lessons — always shown and editable in place, so they can be
+          captured straight from the trade screen without opening the edit form. */}
+      <TradeJournal tradeId={trade.id} notes={trade.notes} retroLesson={trade.retro_lesson} />
     </div>
   );
 }

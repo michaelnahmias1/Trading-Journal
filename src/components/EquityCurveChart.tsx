@@ -1,6 +1,5 @@
 "use client";
 
-import { useRouter } from "next/navigation";
 import { useMemo } from "react";
 import {
   Area,
@@ -95,11 +94,9 @@ function HighDot(props: { cx?: number; cy?: number; index?: number; payload?: Ro
 
 // Cumulative gross vs. net equity over a real TIME axis (spacing reflects the
 // calendar, not the trade count), with new-equity-high markers and an underwater
-// drawdown panel beneath. Clicking a point opens the trade behind it. The gap
-// between the two lines is the running cost of friction (commissions + tax).
+// drawdown panel beneath. The gap between the two lines is the running cost of
+// friction (commissions + tax).
 export function EquityCurveChart({ data }: { data: EquityPoint[] }) {
-  const router = useRouter();
-
   const rows = useMemo<Row[]>(
     () => data.map((p) => ({ ...p, t: new Date(p.date).getTime() })),
     [data]
@@ -113,11 +110,6 @@ export function EquityCurveChart({ data }: { data: EquityPoint[] }) {
       </div>
     );
   }
-
-  const onPointClick = (state: { activePayload?: { payload: Row }[] }) => {
-    const p = state?.activePayload?.[0]?.payload;
-    if (p?.tradeId) router.push(`/trades/${p.tradeId}`);
-  };
 
   return (
     <div className="space-y-3">
@@ -154,7 +146,7 @@ export function EquityCurveChart({ data }: { data: EquityPoint[] }) {
 
       <div className="h-56">
         <ResponsiveContainer width="100%" height="100%">
-          <LineChart data={rows} margin={MARGIN} onClick={onPointClick}>
+          <LineChart data={rows} margin={MARGIN}>
             <CartesianGrid stroke={GRID} strokeDasharray="3 3" />
             <XAxis {...X_AXIS} tickFormatter={fmtDate} />
             <YAxis
@@ -229,7 +221,7 @@ export function EquityCurveChart({ data }: { data: EquityPoint[] }) {
       </div>
 
       <p className="text-[11px] text-muted">
-        ציר הזמן לפי תאריך · נקודה = שיא הון חדש · לחיצה על נקודה פותחת את העסקה.
+        ציר הזמן לפי תאריך · נקודה = שיא הון חדש.
       </p>
     </div>
   );

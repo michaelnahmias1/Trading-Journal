@@ -44,10 +44,8 @@ export function EditTradeModal({
     commission_per_side: str(trade.commission_per_side),
     strategy_id: trade.strategy_id ?? "",
     stop_loss: str(trade.stop_loss),
-    target_price: str(trade.target_price),
     exit_date: trade.exit_date ?? "",
     exit_price: str(trade.exit_price),
-    max_favorable_price: str(trade.max_favorable_price),
     notes: trade.notes ?? "",
     retro_lesson: trade.retro_lesson ?? "",
   });
@@ -87,10 +85,8 @@ export function EditTradeModal({
         commission_per_side: num(form.commission_per_side) ?? 0,
         strategy_id: form.strategy_id || null,
         stop_loss: num(form.stop_loss),
-        target_price: num(form.target_price),
         exit_date: exitDate,
         exit_price: exitPrice,
-        max_favorable_price: num(form.max_favorable_price),
         notes: form.notes.trim() || null,
         retro_lesson: form.retro_lesson.trim() || null,
       })
@@ -255,17 +251,6 @@ export function EditTradeModal({
             />
           </div>
           <div>
-            <label className={labelCls}>מחיר יעד</label>
-            <input
-              type="number"
-              step="any"
-              inputMode="decimal"
-              className={field}
-              value={form.target_price}
-              onChange={(e) => set("target_price", e.target.value)}
-            />
-          </div>
-          <div>
             <label className={labelCls}>תאריך יציאה</label>
             <input
               type="date"
@@ -283,18 +268,6 @@ export function EditTradeModal({
               className={field}
               value={form.exit_price}
               onChange={(e) => set("exit_price", e.target.value)}
-            />
-          </div>
-          <div className="col-span-2">
-            <label className={labelCls}>מחיר שיא לטובת העסקה</label>
-            <input
-              type="number"
-              step="any"
-              inputMode="decimal"
-              className={field}
-              value={form.max_favorable_price}
-              onChange={(e) => set("max_favorable_price", e.target.value)}
-              placeholder="הגבוה ביותר בלונג · הנמוך ביותר בשורט"
             />
           </div>
           <div className="col-span-2">
