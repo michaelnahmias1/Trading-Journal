@@ -89,7 +89,7 @@ describe("TradesClient smoke", () => {
     });
 
     // New "position size" column header (entry price × quantity = 100 × 10).
-    expect(container.textContent).toContain("גודל פוזיציה");
+    expect(container.textContent).toContain("Position Size");
     expect(container.textContent).toContain("$1,000.00");
 
     // Regression guard: the open trade must still be there — the list must not be

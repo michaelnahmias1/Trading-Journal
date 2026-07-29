@@ -314,22 +314,34 @@ export function TradesClient({
         <table className="w-full text-sm">
           <thead>
             <tr className="text-muted text-xs uppercase tracking-wide border-b border-border">
-              <th className="text-start font-medium px-4 py-3">סימול</th>
-              <th className="text-start font-medium px-4 py-3">כיוון</th>
-              <th className="text-end font-medium px-4 py-3">כניסה</th>
-              <th className="text-end font-medium px-4 py-3">כמות</th>
-              <th className="text-end font-medium px-4 py-3">גודל פוזיציה</th>
-              <th className="text-end font-medium px-4 py-3">תאריך</th>
+              <th className="text-start font-medium px-4 py-3">Ticker</th>
+              {/* Direction — the header is the legend itself (green up / red down),
+                  which keeps the column as narrow as the L/S badge below it. */}
+              <th className="text-center font-medium px-2 py-3 w-px whitespace-nowrap">
+                <span className="inline-flex items-center gap-0.5 text-[11px] leading-none">
+                  <span className="text-pos" aria-hidden="true">
+                    ▲
+                  </span>
+                  <span className="text-neg" aria-hidden="true">
+                    ▼
+                  </span>
+                  <span className="sr-only">Direction</span>
+                </span>
+              </th>
+              <th className="text-end font-medium px-4 py-3">Entry</th>
+              <th className="text-end font-medium px-4 py-3">Qty</th>
+              <th className="text-end font-medium px-4 py-3">Position Size</th>
+              <th className="text-end font-medium px-4 py-3">Date</th>
               <th className="text-end font-medium px-4 py-3">
-                {filter === "closed" ? "תשואה" : "תשואה (חי)"}
+                {filter === "closed" ? "Return" : "Return (live)"}
               </th>
               <th className="text-end font-medium px-4 py-3">
-                {filter === "closed" ? "ברוטו" : "ברוטו (חי)"}
+                {filter === "closed" ? "Gross" : "Gross (live)"}
               </th>
               <th className="text-end font-medium px-4 py-3">
-                {filter === "closed" ? "נטו" : "נטו (חי)"}
+                {filter === "closed" ? "Net" : "Net (live)"}
               </th>
-              <th className="text-start font-medium px-4 py-3">סטאפ</th>
+              <th className="text-start font-medium px-4 py-3">Setup</th>
               <th className="px-2 py-3" aria-label="פעולות" />
             </tr>
           </thead>
@@ -383,7 +395,17 @@ export function TradesClient({
                     <span className="font-medium">{t.symbol}</span>
                     <span className="text-muted text-xs ms-1">{ccy}</span>
                   </td>
-                  <td className="px-4 py-3">{t.direction === "long" ? "לונג" : "שורט"}</td>
+                  <td className="px-2 py-3 text-center w-px whitespace-nowrap">
+                    <span
+                      title={t.direction === "long" ? "Long" : "Short"}
+                      className={`inline-flex items-center justify-center w-5 h-5 rounded text-[11px] font-bold leading-none text-background ${
+                        t.direction === "long" ? "bg-pos" : "bg-neg"
+                      }`}
+                    >
+                      {t.direction === "long" ? "L" : "S"}
+                      <span className="sr-only">{t.direction === "long" ? "Long" : "Short"}</span>
+                    </span>
+                  </td>
                   <td className="px-4 py-3 text-end tnum">{formatMoney(t.entry_price, ccy)}</td>
                   <td className="px-4 py-3 text-end tnum">
                     {filter === "closed" ? (
